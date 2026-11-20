@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Idle model switch",
+    "description": "Compacts an idle session with the model you selected while it was idle, instead of the model that answered last."
+  }
+}

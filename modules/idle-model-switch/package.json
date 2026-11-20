@@ -1,0 +1,25 @@
+{
+  "name": "dsh-idle-model-switch",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Compacts an idle session with the model selected while it was idle.",
+  "icon": "./icon.svg",
+  "exports": {
+    ".": "./index.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "index.js",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "icon.svg",
+    "README.md"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  }
+}

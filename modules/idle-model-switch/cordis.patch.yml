@@ -1,0 +1,5 @@
+# The row name is this package's exact name: the Loader resolves it from the
+# installed bundle and the Host activates it with no Client half.
+- insert:
+    - id: idle-model-switch
+      name: dsh-idle-model-switch
