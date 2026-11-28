@@ -33,13 +33,18 @@ export const REASONS = Object.freeze({
 })
 
 /**
- * Current surface node sequences, copied so callers cannot mutate the fold.
+ * The session's committed event log, oldest event first, or an empty array when
+ * it cannot be read.
  * @param {object} session live Session
- * @returns {number[]}
+ * @returns {object[]}
  */
-export function surfaceNodes(session) {
-  const nodes = session?.surface?.nodes
-  return Array.isArray(nodes) ? [...nodes] : []
+export function logEvents(session) {
+  try {
+    const events = typeof session?.snapshotEvents === 'function' ? session.snapshotEvents() : undefined
+    return Array.isArray(events) ? events : []
+  } catch {
+    return []
+  }
 }
 
 /**
@@ -83,9 +88,15 @@ export function textOf(message) {
 }
 
 /**
- * Every user prompt in current surface order.
+ * Every user prompt in conversation order, straight from the committed log.
  *
- * Only `user/message` nodes whose source kind is `user` are prompts a person
+ * Compaction retires turns from the live surface and a fork child keeps its
+ * parent turns only as an inherited prefix, yet the transcript still renders
+ * those messages and a rollback may target any of them. The log is the one
+ * source that addresses every message, so the browser half can always line its
+ * rendered rows up with this list.
+ *
+ * Only `user/message` events whose source kind is `user` are prompts a person
  * typed; the same event type also carries injected context (workspace
  * instructions, runtime context, the skill catalog, the time snapshot), which
  * the conversation view does not show as user messages. `ordinal` is 1-based and
@@ -98,16 +109,16 @@ export function textOf(message) {
  */
 export function listUserMessages(session, recorder) {
   const rows = []
-  for (const seq of surfaceNodes(session)) {
-    const event = eventAt(session, seq)
+  for (const event of logEvents(session)) {
     if (event?.type !== 'user/message') continue
     if (event.data?.source?.kind !== 'user') continue
+    if (!Number.isSafeInteger(event.seq)) continue
     const { text, nonTextParts } = textOf(event.data)
     rows.push({
-      seq,
+      seq: event.seq,
       index: rows.length,
       ordinal: rows.length + 1,
-      turn: recorder.turnForSeq(session, seq),
+      turn: recorder.turnForSeq(session, event.seq),
       preview: text.replace(/\s+/g, ' ').trim().slice(0, 120),
       text,
       nonTextParts,
@@ -117,7 +128,7 @@ export function listUserMessages(session, recorder) {
 }
 
 /**
- * Locate the clicked user message in the current surface.
+ * Locate the clicked user message in the conversation log.
  * @param {object} session live Session
  * @param {object} recorder turn recorder
  * @param {{ seq?: unknown, index?: unknown, ordinal?: unknown }} request
@@ -135,7 +146,7 @@ export function resolveTarget(session, recorder, request) {
           return {
             ok: false,
             reason: REASONS.targetMissing,
-            detail: `the user message at seq ${request.seq} is no longer part of the surface`,
+            detail: `the user message at seq ${request.seq} is not part of the message list`,
           }
         }
         return {
@@ -186,13 +197,8 @@ export function resolveTarget(session, recorder, request) {
  */
 export function forkBoundary(session, targetSeq) {
   if (typeof targetSeq !== 'number' || !Number.isSafeInteger(targetSeq) || targetSeq < 0) return undefined
-  let events
-  try {
-    events = typeof session?.snapshotEvents === 'function' ? session.snapshotEvents() : undefined
-  } catch {
-    return undefined
-  }
-  if (!Array.isArray(events) || events.length === 0) return undefined
+  const events = logEvents(session)
+  if (events.length === 0) return undefined
   /** @type {Map<number, object>} */
   const bySeq = new Map()
   for (const event of events) {
