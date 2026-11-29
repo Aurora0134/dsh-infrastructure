@@ -1,0 +1,25 @@
+{
+  "name": "dsh-plain-shell",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Runs bash and pwsh commands directly with the user's privileges and asks for approval on risky ones, instead of the sandboxed executors.",
+  "icon": "./icon.svg",
+  "exports": {
+    ".": "./index.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "index.js",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "icon.svg",
+    "README.md"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  }
+}

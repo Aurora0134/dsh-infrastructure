@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Direct command execution",
+    "description": "Runs bash and pwsh commands directly with your user privileges and asks for approval on risky ones, instead of the sandboxed executors. File tools keep their own workspace policy."
+  }
+}
