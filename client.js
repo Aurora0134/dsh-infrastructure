@@ -7,8 +7,9 @@
  *  - one invisible `conversation.input.dock` entry that carries the Session's
  *    `inputActions` to the button logic, so the composer is never guessed from the DOM;
  *  - the same-origin calls the Host half registers, plus the confirm, the native
- *    Session fork, the switch to the child Session, the write-back and the
- *    failure report.
+ *    Session fork, the switch to the child Session, the row placement that keeps
+ *    the continued conversation in the rolled-back one's list slot, the write-back
+ *    and the failure report.
  *
  * Every listener, timer, observer, style and open dialog is released by the
  * disposer `apply` returns, so unloading the plugin leaves nothing behind.
@@ -47,12 +48,19 @@ window.__ModuleLoader__.load({
     const ACTION_ATTRIBUTE = 'data-session-rollback-action';
     /** Marker while one rollback of this page is in flight. */
     const BUSY_ATTRIBUTE = 'data-session-rollback-busy';
+    /** Row marker the workspace browser renders each list row with; the value names the entity. */
+    const SIDEBAR_ROW_ATTRIBUTE = 'data-row-key';
+    /** Prefix of the Session rows among the browser's rows. */
+    const SESSION_ROW_PREFIX = 'session:';
+    /** How long to wait for the sidebar to persist the new row order. */
+    const PLACEMENT_WAIT_MS = 3000;
 
     const STATE_ROUTE = '/session-rollback/state';
     const PREPARE_ROUTE = '/session-rollback/prepare';
     const RESTORE_ROUTE = '/session-rollback/restore';
     const RELEASE_ROUTE = '/session-rollback/release';
     const LABEL = '回退到此消息';
+    const LIST_ORDER_KEY = 'dsh.workspace.view.v5';
 
     const CSS = `
 [${ACTION_ATTRIBUTE}] {
@@ -772,7 +780,7 @@ window.__ModuleLoader__.load({
 
     /**
      * Report one rollback report: what came back, what did not, what is left.
-     * @param {object} result rollback report
+     * @param {object} result rollback report, plus the client-side `placement`
      * @param {'written' | 'kept' | 'empty' | 'failed'} writeBackState
      * @returns {Promise<void>}
      */
@@ -828,6 +836,8 @@ window.__ModuleLoader__.load({
       }
 
       const notes = [];
+      if (result.placement === 'pinned') notes.push('列表位置没能还原，新会话已放到工作区最前。');
+      else if (result.placement === 'failed') notes.push('列表位置没能还原，新会话排在列表末尾。');
       if (!flushed) notes.push('会话记录没能写入磁盘，重启后可能看不到这次回退。');
       if (typeof result.reason === 'string' && result.reason === 'partial-snapshot') {
         notes.push('这几轮的文件记录不完整，恢复结果可能不完整。');
@@ -841,6 +851,169 @@ window.__ModuleLoader__.load({
         notes: [...incomplete, ...notes],
         actions: [{ id: 'close', label: '知道了', tone: 'primary' }],
       });
+    }
+
+    /* ------------------------------ list placement ------------------------------ */
+
+    /**
+     * The Workspace account a Session is listed under: the Workspace id, which is
+     * the key the sidebar stores its row order by.
+     * @param {object} ctx plugin Context
+     * @param {string} sessionId
+     * @returns {{ key: string, sessionIds: string[] } | undefined}
+     */
+    function accountOfSession(ctx, sessionId) {
+      try {
+        const items = serviceOf(ctx, 'workspaces')?.list?.getSnapshot?.()?.items;
+        if (!Array.isArray(items)) return undefined;
+        const owner = items.find((item) => Array.isArray(item?.sessionIds) && item.sessionIds.includes(sessionId));
+        if (owner === undefined || typeof owner.workspaceId !== 'string') return undefined;
+        return { key: owner.workspaceId, sessionIds: owner.sessionIds };
+      } catch {
+        return undefined;
+      }
+    }
+
+    /**
+     * The sidebar's saved row order and sort mode. The order is browser-local
+     * state with no service handle, so this reads the record the sidebar itself
+     * reloads from.
+     * @returns {{ orderBy: string, orders: Record<string, string[]> } | undefined}
+     */
+    function persistedListOrder() {
+      try {
+        const raw = window.localStorage.getItem(LIST_ORDER_KEY);
+        if (raw === null) return undefined;
+        const start = raw.indexOf('{');
+        const end = raw.lastIndexOf('}');
+        if (start === -1 || end <= start) return undefined;
+        const state = JSON.parse(raw.slice(start, end + 1));
+        const orders = state?.sessionOrderByAccount;
+        if (orders === null || orders === undefined || typeof orders !== 'object') return undefined;
+        return { orderBy: state.orderBy, orders };
+      } catch {
+        return undefined;
+      }
+    }
+
+    /**
+     * Wait for the forked Session to join its parent's account: the browser learns
+     * that membership from the Host after the fork resolves.
+     * @param {object} ctx plugin Context
+     * @param {string} parentId
+     * @param {string} childId
+     * @returns {Promise<{ key: string, sessionIds: string[] } | undefined>}
+     */
+    async function waitForAccountChild(ctx, parentId, childId) {
+      const deadline = Date.now() + PLACEMENT_WAIT_MS;
+      for (;;) {
+        const account = accountOfSession(ctx, parentId);
+        if (account !== undefined && account.sessionIds.includes(childId)) return account;
+        if (Date.now() >= deadline) return undefined;
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+    }
+
+    /**
+     * The order the sidebar shows for one account, completed with the saved order
+     * and the Host membership for rows it does not render.
+     * @param {{ sessionIds: string[] }} account
+     * @param {Record<string, string[]>} orders saved order by account
+     * @returns {string[]}
+     */
+    function displayedOrderOf(account, orders) {
+      const members = new Set(account.sessionIds);
+      const order = [];
+      for (const row of document.querySelectorAll('[' + SIDEBAR_ROW_ATTRIBUTE + '^="' + SESSION_ROW_PREFIX + '"]')) {
+        const id = (row.getAttribute(SIDEBAR_ROW_ATTRIBUTE) ?? '').slice(SESSION_ROW_PREFIX.length);
+        if (members.has(id) && !order.includes(id)) order.push(id);
+      }
+      const saved = Array.isArray(orders[account.key]) ? orders[account.key] : [];
+      for (const id of [...saved, ...account.sessionIds]) {
+        if (members.has(id) && !order.includes(id)) order.push(id);
+      }
+      return order;
+    }
+
+    /**
+     * Wait until the sidebar persists an order that lists the child as the next
+     * row after the parent.
+     * @param {string} accountKey
+     * @param {string} parentId
+     * @param {string} childId
+     * @returns {Promise<boolean>}
+     */
+    async function orderPersisted(accountKey, parentId, childId) {
+      const deadline = Date.now() + PLACEMENT_WAIT_MS;
+      for (;;) {
+        const order = persistedListOrder()?.orders?.[accountKey];
+        if (Array.isArray(order) && order.indexOf(childId) !== -1
+          && order.indexOf(childId) + 1 === order.indexOf(parentId)) return true;
+        if (Date.now() >= deadline) return false;
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+    }
+
+    /**
+     * Take the parent's slot by writing the row order the sidebar persists. This
+     * is the write its own row drop performs, so the list keeps the arrangement
+     * the user sees and only the continued Session moves.
+     * @param {object} ctx plugin Context
+     * @param {string} parentId row whose slot is taken
+     * @param {string} childId row that takes it
+     * @returns {Promise<boolean>}
+     */
+    async function reorderThroughView(ctx, parentId, childId) {
+      const view = serviceOf(ctx, 'uiWorkspace')?.view;
+      if (view === null || view === undefined || typeof view.setSessionOrder !== 'function') return false;
+      const saved = persistedListOrder();
+      if (saved === undefined) return false;
+      const account = await waitForAccountChild(ctx, parentId, childId);
+      if (account === undefined) return false;
+      const order = displayedOrderOf(account, saved.orders);
+      const at = order.indexOf(parentId);
+      if (at === -1 || !order.includes(childId)) return false;
+      const next = order.filter((id) => id !== childId);
+      next.splice(at, 0, childId);
+      // The saved orders are not passed back: under a manual arrangement the
+      // sidebar ignores them, and a stale copy must not overwrite other accounts.
+      view.setSessionOrder(account.key, next, {});
+      return await orderPersisted(account.key, parentId, childId);
+    }
+
+    /**
+     * Keep the continued conversation where the rolled-back one was listed.
+     *
+     * The rollback continues in a forked Session, whose row is new to the list and
+     * therefore lands where the browser puts unknown rows. Writing the parent's
+     * slot keeps the row where the user left it; a refused write still fronts the
+     * row so it cannot sink out of sight.
+     * @param {object} ctx plugin Context
+     * @param {string} parentId Session archived after the rollback
+     * @param {string} childId forked Session the conversation continues in
+     * @returns {Promise<'moved' | 'pinned' | 'failed' | 'sorted'>}
+     */
+    async function placeContinuedSession(ctx, parentId, childId) {
+      const workspace = serviceOf(ctx, 'uiWorkspace');
+      const saved = persistedListOrder();
+      // A list sorted by recency already keeps the forked Session next to its
+      // parent, and only a manual arrangement is worth restoring.
+      if (saved !== undefined && saved.orderBy !== 'manual') return 'sorted';
+      try {
+        if (await reorderThroughView(ctx, parentId, childId)) return 'moved';
+      } catch {
+        // the list refused the write; the fallback below still fronts the row
+      }
+      try {
+        if (workspace === undefined || typeof workspace.pinSession !== 'function') return 'failed';
+        await workspace.pinSession(childId);
+        if (typeof workspace.unpinSession === 'function') await workspace.unpinSession(childId);
+        const account = accountOfSession(ctx, childId);
+        const order = account === undefined ? undefined : persistedListOrder()?.orders?.[account.key];
+        return Array.isArray(order) && order[0] === childId ? 'pinned' : 'failed';
+      } catch {
+        return 'failed';
+      }
     }
 
     /* ---------------------------------- the flow --------------------------------- */
@@ -984,6 +1157,10 @@ window.__ModuleLoader__.load({
           restored = { ...restored, stage: 'files', files: null };
         }
 
+        // Move the continued Session into the rolled-back one's slot before the
+        // parent leaves the list, so the row keeps the place the user left it in.
+        const placement = await placeContinuedSession(ctx, sessionId, childId);
+
         // Archive only after the files are restored: archiving may release the
         // parent while the restore still needs it.
         const workspaces = serviceOf(ctx, 'workspaces');
@@ -996,7 +1173,7 @@ window.__ModuleLoader__.load({
         const handle = await waitForComposerHandle(childId, 8000);
         const writeBackText = prepared.writeBack !== null && typeof prepared.writeBack === 'object' ? prepared.writeBack.text : '';
         const writeBackState = handle === undefined ? 'failed' : await writeBack(handle, writeBackText);
-        await reportOutcome({ ...restored, writeBack: prepared.writeBack }, writeBackState);
+        await reportOutcome({ ...restored, writeBack: prepared.writeBack, placement }, writeBackState);
       } catch (error) {
         await openDialog({
           alert: true,
