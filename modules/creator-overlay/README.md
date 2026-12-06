@@ -21,6 +21,8 @@ DSH 的预设是一份扁平插件列表，一次会话只绑定一个预设，�
 
 `ptc-creation` 和 `minimal-creation` 的底座列表复制自 `@deepseek-ai/dsh-web-app` 的 `presets/ptc.patch.yml` 与 `presets/minimal.patch.yml`（见 `host/presets.js`）。DSH 升级后如果内置预设发生变化，需要重新同步这两份列表。
 
+组合时还会给底座的人设行追加原生创造预设的人设句（`index.js` 的 `CREATOR_PERSONA_SENTENCE`，与 `cordis.patch.yml` 逐字一致）：这句是模型判断创造模式的标记，缺了它模型会把叠加会话当成非创造模式。DSH 若改写这句话，该常量需同步更新。
+
 ## 行为细节
 
 - 开关挂在新会话行的「行内选项」槽位（`conversation.hero.options`），与模式芯片同一行、紧贴其右侧；该槽位原生靠右对齐，插件用一条 `:has()` 规则把这一簇改为左对齐，开关才不会被推到行尾。
@@ -36,7 +38,7 @@ DSH 的预设是一份扁平插件列表，一次会话只绑定一个预设，�
 
 - 完全没有会话的首屏（未选工作区）不渲染新会话行，开关只在空白会话出现后显示。
 - 卸载本插件后，记录为 `ptc-creation` / `minimal-creation` 的既有会话将无法恢复（宿主找不到预设定义）；`cordis` 会话不受影响。
-- 复制的基础预设列表不会自动跟随 DSH 升级。
+- 复制的基础预设列表和创造人设句常量不会自动跟随 DSH 升级。
 
 ## 安装
 
