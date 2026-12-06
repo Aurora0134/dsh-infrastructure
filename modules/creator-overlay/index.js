@@ -17,6 +17,10 @@
  * The client half puts the "创造模式" switch beside the mode chip and selects the
  * composed id on the blank session.
  *
+ * Each composition also appends the shipped Creator persona sentence to the
+ * base persona row: that sentence is the model-facing creator-mode marker, and
+ * without it the model treats a composed session as non-creation.
+ *
  * The copied ptc/minimal lists live in ./host/presets.js and must be re-synced
  * when the shipped presets change.
  *
@@ -41,6 +45,15 @@ const CORDIS = 'cordis'
 
 /** Ids hidden from the client roster: the creation composites plus the shipped creator preset. */
 const HIDDEN_IDS = new Set([CORDIS, PTC_CREATION, MINIMAL_CREATION])
+
+/**
+ * The persona sentence the shipped Creator preset adds after the shared
+ * coding-agent line. It is the model-facing creator-mode marker (see the
+ * "model experience" section of the dsh-web-app README), so a composed preset
+ * without it reads as a non-creation session to the model. Kept verbatim with
+ * the persona row of the shipped `cordis.patch.yml`; re-sync if DSH rewords it.
+ */
+const CREATOR_PERSONA_SENTENCE = 'You help the user customize DeepSeek Harness itself.'
 
 /** Error text without the stack. */
 function messageOf(error) {
@@ -136,6 +149,15 @@ function withCreationIncrement(rows, skillsDir, options) {
     } else {
       market.disabled = !options.hasProfile
     }
+  }
+
+  // Stack the creator persona marker on the base persona row: without the
+  // sentence the model reads a composed preset as a non-creation session and
+  // re-asks for the development authorization the overlay switch already gave.
+  const personaRow = rowById(next, 'persona')
+  const personaPrefix = personaRow?.config?.prefix
+  if (personaRow !== undefined && typeof personaPrefix === 'string' && !personaPrefix.includes(CREATOR_PERSONA_SENTENCE)) {
+    personaRow.config = { ...personaRow.config, prefix: `${personaPrefix.replace(/\s+$/, '')} ${CREATOR_PERSONA_SENTENCE}` }
   }
 
   return next
