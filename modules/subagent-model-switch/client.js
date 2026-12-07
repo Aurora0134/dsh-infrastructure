@@ -50,48 +50,15 @@ window.__ModuleLoader__.load({
       }
     }
 
-    /** 用已安装协议的 RemoteError，保证原生 ModelSelect 能识别失败结果。 */
-    const RemoteError = safeRequire(require, '@deepseek-ai/dsh-typert-protocol')?.RemoteError
+    const carrierFailure = safeRequire(require, '@deepseek-ai/dsh-api-gateway/client')?.carrierFailure
 
-    /** RemoteError 由协议包按标记与 code 跨模块识别；非对象或异常访问都视为本地故障。 */
-    function isRemoteFailure(error) {
-      try {
-        return typeof error === 'object' && error !== null
-          && error.isDSHRemoteError === true
-          && typeof error.code === 'string'
-      } catch {
-        return false
-      }
-    }
-
-    /** 错误值可任意 throw；即使读取 message 或字符串化失败也要返回可展示文本。 */
     function messageOf(error) {
       try {
-        if (error instanceof Error && typeof error.message === 'string') return error.message
+        return String(error instanceof Error ? error.message : error)
       } catch {
-        /* 继续尝试安全字符串化 */
-      }
-      try {
-        return String(error)
-      } catch {
-        return 'Unknown error'
+        return typeof error
       }
     }
-
-    /** 将 Remote 调用设置/传输异常折叠为原生 Gateway 的 RemoteError 失败结果。 */
-    function selectionFailureResult(error) {
-      if (isRemoteFailure(error)) return { ok: false, error }
-      const message = messageOf(error)
-      const endpoint = 'subagentModel/selectModel'
-      const errorMessage = 'client api: ' + endpoint + ' failed: ' + message
-      if (typeof RemoteError !== 'function') {
-        throw new Error('@deepseek-ai/dsh-typert-protocol RemoteError is unavailable')
-      }
-      return { ok: false, error: new RemoteError('gateway/internal', errorMessage, {}) }
-    }
-    const invokeSelectModel = (selectModel, request) => (
-      Promise.resolve().then(() => selectModel(request)).catch(selectionFailureResult)
-    )
 
     /** 完整选择相等：provider/model/effort 三者一致（缺省 effort 视为同一值）。 */
     function sameSelection(left, right) {
@@ -208,7 +175,7 @@ window.__ModuleLoader__.load({
     return {
       inject: ['slots', 'locale', 'sessions', 'remote', 'remote.session'],
       apply(ctx) {
-        if (typeof createSnapshotStore !== 'function' || typeof ModelDirectory !== 'function' || typeof RemoteError !== 'function') {
+        if (typeof createSnapshotStore !== 'function' || typeof ModelDirectory !== 'function' || typeof carrierFailure !== 'function') {
           console.warn('[subagent-model-switch] required browser modules are unavailable; the subagent model seat stays off')
           return
         }
@@ -241,7 +208,7 @@ window.__ModuleLoader__.load({
             {
               selectModel: (request) => {
                 const generation = ++selectionGeneration
-                return invokeSelectModel(selectModel, request).then((result) => {
+                return selectModel(request).then((result) => {
                   if (result !== undefined && result !== null && result.ok === true) {
                     // 只发布最新选择，避免晚到的旧回复覆盖新投影
                     if (generation === selectionGeneration) {
@@ -380,8 +347,13 @@ window.__ModuleLoader__.load({
 
         // 自有 Remote 命名空间就位后，在模型座位旁追加一个独立条目。
         ctx.inject(['remote.subagentModel'], (scope) => {
-          const subagentModel = scope.remote.subagentModel
-          const selectModel = subagentModel.selectModel.bind(subagentModel)
+          const selectModel = async (request) => {
+            try {
+              return await scope.remote.subagentModel.selectModel(request)
+            } catch (error) {
+              return carrierFailure('subagentModel/selectModel', messageOf(error))
+            }
+          }
           const InjectedSubagentModelSelect = (props) => h(SubagentModelSelect, { ...props, selectModel })
           scope.slots.inject(RIGHT_SLOT, () => scope.slots.register({
             name: RIGHT_SLOT,

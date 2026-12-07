@@ -37,7 +37,7 @@
       ],
       "external": [
         "@deepseek-ai/dsh-client-ui-model-selection/client",
-        "@deepseek-ai/dsh-typert-protocol"
+        "@deepseek-ai/dsh-api-gateway/client"
       ]
     }
   }
