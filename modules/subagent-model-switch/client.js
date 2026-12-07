@@ -55,6 +55,21 @@ window.__ModuleLoader__.load({
       return error instanceof Error ? error.message : String(error)
     }
 
+    /** 将 Remote 调用设置/传输异常折叠为原生选择器可消费的 RemoteResult。 */
+    const selectionFailureResult = (error) => error?.isDSHRemoteError === true && typeof error.code === 'string'
+      ? { ok: false, error }
+      : {
+        ok: false,
+        error: {
+          code: 'gateway/internal',
+          message: 'client api: subagentModel/selectModel failed: ' + messageOf(error),
+          details: { endpoint: 'subagentModel/selectModel' },
+        },
+      }
+    const invokeSelectModel = (selectModel, request) => (
+      Promise.resolve().then(() => selectModel(request)).catch(selectionFailureResult)
+    )
+
     /** 完整选择相等：provider/model/effort 三者一致（缺省 effort 视为同一值）。 */
     function sameSelection(left, right) {
       if (left === null || left === undefined || right === null || right === undefined) return left === right
@@ -203,7 +218,7 @@ window.__ModuleLoader__.load({
             {
               selectModel: (request) => {
                 const generation = ++selectionGeneration
-                return selectModel(request).then((result) => {
+                return invokeSelectModel(selectModel, request).then((result) => {
                   if (result !== undefined && result !== null && result.ok === true) {
                     // 只发布最新选择，避免晚到的旧回复覆盖新投影
                     if (generation === selectionGeneration) {
