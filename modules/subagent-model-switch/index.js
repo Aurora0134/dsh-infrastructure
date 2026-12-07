@@ -101,8 +101,9 @@ function loadInstallModelSelection() {
 /**
  * 注册宿主半区。
  * @param {object} ctx 插件的 Cordis 上下文
+ * @param {object} [options] 组合包开关
  */
-export function apply(ctx) {
+export function apply(ctx, options) {
   let logger = console
   try {
     if (ctx.logger !== undefined && ctx.logger !== null) logger = ctx.logger
@@ -110,7 +111,12 @@ export function apply(ctx) {
     /* 保留 console */
   }
 
-  createSubagentModelService({ ctx, Service: CordisService, RemoteError, SessionSeq })
+  let active = true
+  ctx.effect(() => () => { active = false })
+  createSubagentModelService({
+    ctx, Service: CordisService, RemoteError, SessionSeq,
+    enabled: () => active && (options?.isEnabled() ?? true),
+  })
 
   // 通知钩子增强（尽力而为）：子代理代理创建时补挂模型切换提示，让切换后的
   // 下一个回合在会话里留一条「模型已更换」的提示消息。插件或 Agent 退出时都

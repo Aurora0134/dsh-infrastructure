@@ -66,10 +66,14 @@ function messageOf(error) {
  *   基类；缺失时退化为普通类 + ctx.provide（对网关发现等价）
  * @param {Function} options.RemoteError 协议包的 RemoteError 构造器（或同形本地替代）
  * @param {Function} options.SessionSeq dsh-session 的序号品牌函数（或恒等替代）
+ * @param {() => boolean} [options.enabled] 是否仍接受新的模型选择
  * @param {{ warn?: Function, info?: Function }} [options.logger]
  * @returns {object} 注册完成的服务实例
  */
-export function createSubagentModelService({ ctx, Service, RemoteError, SessionSeq }) {
+export function createSubagentModelService({ ctx, Service, RemoteError, SessionSeq, enabled = () => true }) {
+  const requireEnabled = () => {
+    if (!enabled()) throw new RemoteError('gateway/not-found', 'Subagent model switching is disabled.', {})
+  }
   const Base = typeof Service === 'function' ? Service : class {}
 
   class SubagentModelService extends Base {
@@ -124,6 +128,7 @@ export function createSubagentModelService({ ctx, Service, RemoteError, SessionS
      * @returns {Promise<{ selected: object }>}
      */
     async applySelection(sessionId, selection) {
+      requireEnabled()
       // 1. 模型可用性校验（照原生 selectModel 的 resolveCallConfig 一步裁剪）。
       try {
         await ctx.llm.resolveCallConfig(selection)
@@ -136,6 +141,7 @@ export function createSubagentModelService({ ctx, Service, RemoteError, SessionS
       }
 
       // 2. live 路：会话在内存里时直接追加并冲刷。
+      requireEnabled()
       const live = ctx.sessions.get(sessionId)
       if (live !== undefined) {
         if (live.header?.origin !== 'subagent') {
@@ -159,6 +165,7 @@ export function createSubagentModelService({ ctx, Service, RemoteError, SessionS
           })
         }
         const { events } = await handle.read()
+        requireEnabled()
         await handle.append([{ type: 'model/selection', data: { ...selection }, seq: SessionSeq(events.length), time: Date.now() }])
         await handle.flush()
       } finally {

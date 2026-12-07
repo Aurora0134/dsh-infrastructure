@@ -39,9 +39,11 @@ function pendingSelection(ctx, session) {
 /**
  * Install the compaction route listener.
  * @param ctx - plugin context that owns the listener.
+ * @param feature - optional live feature setting.
  */
-export function apply(ctx) {
+export function apply(ctx, feature) {
   ctx.on('llm/stream', (options, next) => {
+    if (feature?.isEnabled() === false) return next()
     if (options.purpose !== COMPACTION_PURPOSE || options.sessionId === undefined) return next()
     const agent = ctx.agents.get(options.sessionId)
     // An idle agent is the whole condition: a manual compaction can only start

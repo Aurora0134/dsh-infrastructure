@@ -93,8 +93,8 @@ function effectiveMode(ctx, exec, warn) {
       ? ctx.sandboxPolicy.resolve().mode
       : ctx.sandboxPolicy.resolve({ session }).mode
   } catch (error) {
-    warn('dsh-plain-shell: policy resolution failed (' + String(error) + '); assuming workspace-write')
-    return 'workspace-write'
+    warn('dsh-plain-shell: policy resolution failed (' + String(error) + '); approval required')
+    return 'read-only'
   }
 }
 
@@ -105,8 +105,9 @@ export const inject = ['tools', 'sandboxPolicy', 'systemPrompt']
  * Register the approval gate and its prompt section.
  * @param {object} ctx Cordis context.
  * @param {object} [config] Loader row config.
+ * @param {() => boolean} [enabled] Whether direct execution is active.
  */
-export function apply(ctx, config = {}) {
+export function apply(ctx, config = {}, enabled = () => true) {
   let logger
   try {
     logger = ctx.get?.('logger')
@@ -123,7 +124,7 @@ export function apply(ctx, config = {}) {
   const patterns = compilePatterns(config.dangerousPatterns ?? DEFAULT_PATTERN_SOURCES, warn)
 
   ctx.on('tools/pre-execute', async (exec, next) => {
-    if (gate === 'off' || !SHELL_TOOLS.includes(exec.name)) return next()
+    if (!enabled() || gate === 'off' || !SHELL_TOOLS.includes(exec.name)) return next()
     const mode = effectiveMode(ctx, exec, warn)
     if (gate === 'auto' && mode === 'danger-full-access') return next()
     const args = exec.arguments
@@ -133,14 +134,15 @@ export function apply(ctx, config = {}) {
     const needsAsk = gate === 'ask-all'
       || mode === 'read-only'
       || patterns.some((pattern) => pattern.test(command))
-    if (!needsAsk) return next()
+    const decision = await next()
+    if (!needsAsk || decision.kind !== 'allow') return decision
     return { kind: 'ask', reason: ASK_REASON, displayReason: ASK_DISPLAY_REASON }
-  })
+  }, { prepend: true })
 
   ctx.systemPrompt.section({
     name: 'tool:plain-shell',
     order: SECTION_ORDER,
-    text: ({ scope, toolSet }) => (SHELL_TOOLS.some((tool) => ctx.tools.get(tool, scope, toolSet) !== undefined)
+    text: ({ scope, toolSet }) => (enabled() && SHELL_TOOLS.some((tool) => ctx.tools.get(tool, scope, toolSet) !== undefined)
       ? GUIDANCE
       : ''),
   })
