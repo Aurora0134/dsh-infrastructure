@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Subagent model switch",
+    "description": "Switch the model right inside a subagent conversation, with the same selector as the main session; the change applies from the subagent's next request.",
+    "detail": "docs/DETAIL.en.md"
+  }
+}
