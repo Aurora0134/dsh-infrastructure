@@ -1,0 +1,46 @@
+# dsh-plain-shell — direct command execution with an approval gate.
+#
+# This patch swaps the confining shell executors for the direct ones: bash and
+# pwsh tool commands run in fresh unsandboxed processes at user privilege, so
+# no restricted token, capability grant, or integrity label is ever applied
+# because of a shell command. The dsh-plain-shell plugin adds the approval
+# gate that replaces the OS-level boundary for those calls.
+#
+# The permission service asserts a confining ctx.shell, so the confining
+# executors must stay mounted. Instead of disabling their rows (whose async
+# dispose races the inserted rows during a live apply), this patch moves
+# their 'shell' provision into a labeled isolation realm: the loader's
+# provision migration re-keys them in place with no dispose, the permission
+# row joins the same realm and keeps reading the confined executor, while
+# the model-facing tools bind to the direct executors in the main realm.
+# No command ever executes through the confined executors, so they never
+# confine anything.
+
+- id: pwsh-sandbox
+  name: '@deepseek-ai/dsh-pwsh-sandbox'
+  isolate:
+    shell: dsh-plain-shell-confining
+
+- id: bash-sandbox
+  name: '@deepseek-ai/dsh-bash-sandbox'
+  isolate:
+    shell: dsh-plain-shell-confining
+
+- id: permission
+  name: '@deepseek-ai/dsh-permission-presets'
+  isolate:
+    shell: dsh-plain-shell-confining
+
+- insert:
+    - id: pwsh-local
+      name: '@deepseek-ai/dsh-pwsh-local'
+      disabled: !!js process.platform !== 'win32'
+
+    - id: bash-local
+      name: '@deepseek-ai/dsh-bash-local'
+      disabled: !!js process.platform === 'win32'
+
+    - id: plain-shell-gate
+      name: dsh-plain-shell
+      config:
+        gate: auto
