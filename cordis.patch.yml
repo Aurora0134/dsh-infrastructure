@@ -1,0 +1,28 @@
+# Keep the native sandbox and its permission UI together. The selected shell
+# occupies the original service realm used by bootstrap and session tools.
+- id: pwsh-sandbox
+  name: '@deepseek-ai/dsh-pwsh-sandbox'
+  isolate:
+    shell: dsh-infrastructure-confined
+
+- id: bash-sandbox
+  name: '@deepseek-ai/dsh-bash-sandbox'
+  isolate:
+    shell: dsh-infrastructure-confined
+
+- id: permission
+  name: '@deepseek-ai/dsh-permission-presets'
+  isolate:
+    shell: dsh-infrastructure-confined
+
+- insert:
+    - id: dsh-infrastructure
+      name: '@aurora0/dsh-infrastructure'
+
+    - id: dsh-infrastructure-confined-shell
+      name: '@aurora0/dsh-infrastructure/confined-shell'
+      isolate:
+        shell: dsh-infrastructure-confined
+
+    - id: dsh-infrastructure-command-execution
+      name: '@aurora0/dsh-infrastructure/command-execution'

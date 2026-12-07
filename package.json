@@ -1,0 +1,68 @@
+{
+  "name": "@aurora0/dsh-infrastructure",
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Enable five enhancements for session and command workflows.",
+  "license": "MIT",
+  "icon": "./icon.svg",
+  "homepage": "https://github.com/Aurora0134/dsh-infrastructure#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Aurora0134/dsh-infrastructure.git"
+  },
+  "bugs": {
+    "url": "https://github.com/Aurora0134/dsh-infrastructure/issues"
+  },
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org/"
+  },
+  "engines": {
+    "dsh": "0.2.2-rc.5"
+  },
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./confined-shell": "./host/confined-shell.js",
+    "./command-execution": "./host/command-execution.js",
+    "./icon": "./icon.svg",
+    "./locale/*.json": "./locale/*.json",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "client.*.js",
+    "cordis.patch.yml",
+    "host/*.js",
+    "modules/*/*.js",
+    "modules/*/host/*.js",
+    "locale/*.json",
+    "icon.svg",
+    "README.md",
+    "README.zh.md",
+    "LICENSE"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-api-remotes",
+        "@deepseek-ai/dsh-api-session-controller",
+        "@deepseek-ai/dsh-client-locale",
+        "@deepseek-ai/dsh-client-ui-conversation",
+        "@deepseek-ai/dsh-client-ui-model-selection",
+        "@deepseek-ai/dsh-client-ui-plugin-manager",
+        "@deepseek-ai/dsh-client-ui-settings"
+      ],
+      "external": [
+        "@deepseek-ai/dsh-client-ui-model-selection/client",
+        "@deepseek-ai/dsh-api-gateway/client"
+      ]
+    }
+  }
+}
