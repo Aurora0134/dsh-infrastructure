@@ -2,10 +2,15 @@
  * 在输入框右侧为可续传子代理追加原生 ModelSelect。
  * 子代理通过 subagentModel.selectModel 写会话记录而不激活代理；
  * 主会话的模型座位、菜单选项和 /model 均由 DSH 原生注册提供。
+ *
+ * 本文件是合并客户端包（@aurora0/dsh-infrastructure）的按需分块：主入口经
+ * require.async('./client.subagent-model-switch.js') 取出插件对象再挂载，因此
+ * 注册落在合并包 id 上；目录缓存与外域订阅都随插件停用整层回收。
  */
 
 window.__ModuleLoader__.load({
-  id: 'dsh-subagent-model-switch',
+  id: '@aurora0/dsh-infrastructure',
+  chunk: 'client.subagent-model-switch.js',
   factory(require) {
     const React = require('react')
     const h = React.createElement
@@ -231,6 +236,7 @@ window.__ModuleLoader__.load({
             () => false,
           )
           const entry = {
+            binding,
             directory,
             overlay,
             invalidateSelection: () => { selectionGeneration += 1 },
@@ -337,6 +343,9 @@ window.__ModuleLoader__.load({
         ctx.effect(() => () => {
           for (const entry of [...liveDirectories]) {
             liveDirectories.delete(entry)
+            // 卸载同样清掉按 binding 缓存的条目：插件停用后重开时，仍存活
+            // 的会话绑定不得再取回一个已 dispose 的目录。
+            directories.delete(entry.binding)
             try {
               entry.dispose()
             } catch {

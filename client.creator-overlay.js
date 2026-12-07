@@ -1,5 +1,9 @@
 /**
- * Browser half of `dsh-creator-overlay`.
+ * Browser half of `dsh-creator-overlay`, as an on-demand chunk of the merged
+ * client bundle: the main entry loads it with
+ * `require.async('./client.creator-overlay.js')` and mounts the returned
+ * plugin object under its own context, so this chunk registers itself against
+ * the merged bundle's id instead of a standalone package.
  *
  * One switch in `conversation.hero.options` — the cluster the New Session row
  * keeps to the right of the mode chip. The switch is offered only while the
@@ -9,7 +13,8 @@
  * while it is on re-applies the creation composition for the new base.
  */
 window.__ModuleLoader__.load({
-  id: 'dsh-creator-overlay',
+  id: '@aurora0/dsh-infrastructure',
+  chunk: 'client.creator-overlay.js',
   factory(require) {
     const React = require('react')
     const h = React.createElement
@@ -401,7 +406,13 @@ window.__ModuleLoader__.load({
           observer.disconnect()
           unsubscribe()
           window.clearInterval(diagnose)
-          patched.clear()
+          // Hand back every label this plugin rewrote and still owns; a node
+          // whose text has moved on belongs to a newer render and stays as it
+          // is, so the plugin never overwrites a label it no longer wrote.
+          for (const [node, held] of [...patched]) {
+            patched.delete(node)
+            if (node.isConnected && node.nodeValue === held.name) node.nodeValue = held.source
+          }
         }
       }, 'creator-overlay: mode names')
 
