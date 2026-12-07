@@ -59,18 +59,6 @@ window.__ModuleLoader__.load({
       }],
     }
 
-    /** 插件词典仅提供与模型选择器原生 wording 相同的持久化失败提示。 */
-    const LOCALE = 'subagentModelSwitch'
-    const zh = {
-      'error.saveFailed': '模型选择未能保存，请重试。',
-    }
-    const en = {
-      'error.saveFailed': 'The model selection could not be saved. Try again.',
-    }
-    const ERROR_LOCALE_KEYS = {
-      'gateway/internal': 'error.saveFailed',
-    }
-
     /** 字符串标记可安全穿过 React createElement 的 props 复制。 */
     const DELEGATE = '__dshSubagentModelSwitchDelegateSessionId'
     const SUBAGENT_FACE = '__dshSubagentModelSwitchFace'
@@ -215,8 +203,6 @@ window.__ModuleLoader__.load({
         // 自有 Remote 命名空间；随插件 fiber 卸载。
         ctx.plugin((owner) => owner.remote.$mount(CONTRIBUTION))
 
-        ctx.effect(() => ctx.locale.register(LOCALE, { zh, en }), 'subagent-model-switch: dictionaries')
-        const tSwitch = ctx.locale.bind(LOCALE)
         const catalog = createCatalogShim(ctx)
         // 原生目录也在初始化时预载，使触发器立即显示该会话的当前模型。
         catalog.load().catch(() => { /* 错误由选择器打开后的重试提示呈现 */ })
@@ -382,22 +368,9 @@ window.__ModuleLoader__.load({
           if (props[DELEGATE] !== undefined && nativeInject !== undefined) {
             face = { ...nativeInject(props[DELEGATE]) }
           }
-          const isSubagent = props[SUBAGENT_FACE] === true
-          const originalT = typeof props.t === 'function' ? props.t : (key) => key
-          const localizedT = (key, values) => {
-            if (isSubagent && key === 'error.action' && typeof values?.message === 'string') {
-              const separator = values.message.indexOf(':')
-              const code = separator < 0 ? '' : values.message.slice(0, separator)
-              if (code === 'gateway/internal' && values.message.includes('model selection could not be saved')) {
-                return tSwitch(ERROR_LOCALE_KEYS[code])
-              }
-            }
-            return originalT(key, values)
-          }
           return h(native.component, {
             ...props,
             ...face,
-            t: localizedT,
             renderSlot: (key, owner, opts) => opts?.fallback ?? null,
           })
         }
@@ -410,6 +383,13 @@ window.__ModuleLoader__.load({
             directory.resetConnected()
           }
         })
+        const remoteEventDisposers = []
+        // 先登记统一清理，再逐个订阅；某个事件注册失败不影响其余事件。
+        ctx.effect(() => () => {
+          for (const dispose of remoteEventDisposers.splice(0).reverse()) {
+            try { dispose() } catch { /* 继续回收其余远程事件 */ }
+          }
+        }, 'subagent-model-switch: remote events')
         for (const event of [
           'llm/adapters-updated',
           'llm/models-updated',
@@ -418,7 +398,8 @@ window.__ModuleLoader__.load({
           'credentials/reference-updated',
         ]) {
           try {
-            ctx.remote.$on(event, () => catalog.refresh())
+            const dispose = ctx.remote.$on(event, () => catalog.refresh())
+            if (typeof dispose === 'function') remoteEventDisposers.push(dispose)
           } catch {
             /* 事件不在转发白名单时跳过该刷新源 */
           }

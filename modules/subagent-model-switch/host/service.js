@@ -139,7 +139,7 @@ export function createSubagentModelService({ ctx, Service, RemoteError, SessionS
       const live = ctx.sessions.get(sessionId)
       if (live !== undefined) {
         if (live.header?.origin !== 'subagent') {
-          throw new RemoteError('session/agent-busy', 'Model switching here is available only for subagent conversations.', {
+          throw new RemoteError('session/not-subagent', 'Model switching here is available only for subagent conversations.', {
             reason: 'model switching is only available for subagent conversations',
           })
         }
@@ -154,7 +154,7 @@ export function createSubagentModelService({ ctx, Service, RemoteError, SessionS
       const handle = await this.openStored(sessionId)
       try {
         if (handle.header?.origin !== 'subagent') {
-          throw new RemoteError('session/agent-busy', 'Model switching here is available only for subagent conversations.', {
+          throw new RemoteError('session/not-subagent', 'Model switching here is available only for subagent conversations.', {
             reason: 'model switching is only available for subagent conversations',
           })
         }
