@@ -188,7 +188,7 @@ window.__ModuleLoader__.load({
         /**
          * 惰性创建子代理会话的共享目录；没有 live 绑定时不显示选择器。
          */
-        const directoryFor = (sessionId) => {
+        const directoryFor = (sessionId, selectModel) => {
           const binding = ctx.sessions.binding(sessionId)
           if (binding === undefined) {
             console.warn('[subagent-model-switch] session has no live binding; the model seat stays hidden for', sessionId)
@@ -203,7 +203,7 @@ window.__ModuleLoader__.load({
             {
               selectModel: (request) => {
                 const generation = ++selectionGeneration
-                return ctx.remote.subagentModel.selectModel(request).then((result) => {
+                return selectModel(request).then((result) => {
                   if (result !== undefined && result !== null && result.ok === true) {
                     // 只发布最新选择，避免晚到的旧回复覆盖新投影
                     if (generation === selectionGeneration) {
@@ -271,10 +271,10 @@ window.__ModuleLoader__.load({
           key === NATIVE_LABEL_SLOT ? opts?.fallback ?? null : null
         )
 
-        function ContinuableModelSelect({ sessionId, locked, t }) {
+        function ContinuableModelSelect({ sessionId, locked, t, selectModel }) {
           const ModelSelect = React.useSyncExternalStore(subscribeNativeModel, getNativeModelSelect)
           if (ModelSelect === undefined) return null
-          const directory = directoryFor(sessionId)
+          const directory = directoryFor(sessionId, selectModel)
           if (directory === undefined) return null
           return h(ModelSelect, {
             locked,
@@ -288,14 +288,14 @@ window.__ModuleLoader__.load({
           })
         }
 
-        function SubagentModelSelect({ sessionId, useSession, t }) {
+        function SubagentModelSelect({ sessionId, useSession, t, selectModel }) {
           // 右槽只有在有 input 时才渲染，且不透出 InputBar 的 inert 状态。
           // 与原生一样按 removed 锁定，不因发送中或业务 block 锁定选模。
           const locked = useSession((session) => (
             session.subagent?.address.mode === 'continuable' ? session.removed : undefined
           ))
           if (locked === undefined) return null
-          return h(ContinuableModelSelect, { sessionId, locked, t })
+          return h(ContinuableModelSelect, { sessionId, locked, t, selectModel })
         }
 
         // 连接重置与模型目录相关宿主事件：与原生目录同样的刷新时机。
@@ -342,11 +342,14 @@ window.__ModuleLoader__.load({
 
         // 自有 Remote 命名空间就位后，在模型座位旁追加一个独立条目。
         ctx.inject(['remote.subagentModel'], (scope) => {
+          const subagentModel = scope.remote.subagentModel
+          const selectModel = subagentModel.selectModel.bind(subagentModel)
+          const InjectedSubagentModelSelect = (props) => h(SubagentModelSelect, { ...props, selectModel })
           scope.slots.inject(RIGHT_SLOT, () => scope.slots.register({
             name: RIGHT_SLOT,
             id: PACKAGE,
             locale: 'model',
-          }, SubagentModelSelect))
+          }, InjectedSubagentModelSelect))
         })
       },
     }
