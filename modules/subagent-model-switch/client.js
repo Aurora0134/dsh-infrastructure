@@ -354,6 +354,32 @@ window.__ModuleLoader__.load({
               return carrierFailure('subagentModel/selectModel', messageOf(error))
             }
           }
+          // 可选滑块从官方服务取目录。只为可续传子代理返回上面同一个目录。
+          scope.inject(['modelDirectories'], (models) => {
+            const resolver = models.modelDirectories
+            const original = resolver.directoryFor
+            const descriptor = Object.getOwnPropertyDescriptor(resolver, 'directoryFor')
+            function resolveDirectory(sessionId) {
+              if (ctx.sessions.subagentAddress(sessionId)?.mode === 'continuable') {
+                const directory = directoryFor(sessionId, selectModel)
+                if (directory !== undefined) return directory
+              }
+              return original.call(this, sessionId)
+            }
+            models.effect(() => {
+              Object.defineProperty(resolver, 'directoryFor', {
+                configurable: true,
+                writable: true,
+                value: resolveDirectory,
+              })
+              return () => {
+                if (Object.getOwnPropertyDescriptor(resolver, 'directoryFor')?.value !== resolveDirectory) return
+                if (descriptor === undefined) delete resolver.directoryFor
+                else Object.defineProperty(resolver, 'directoryFor', descriptor)
+              }
+            }, 'subagent-model-switch: shared model directory')
+          })
+
           const InjectedSubagentModelSelect = (props) => h(SubagentModelSelect, { ...props, selectModel })
           scope.slots.inject(RIGHT_SLOT, () => scope.slots.register({
             name: RIGHT_SLOT,
