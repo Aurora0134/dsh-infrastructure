@@ -1,24 +1,7 @@
 /**
- * dsh-subagent-model-switch 的浏览器半区：会话输入框模型座位的影子条目。
- *
- * 原生座位（dsh-client-ui-model-selection）对子代理会话返回 available:false，
- * 因为 Agent 绑定 RPC 会在直接父子续传路径之外激活持久化历史。本插件用一条
- * 自有 Remote（subagentModel.selectModel，写会话记录、不激活代理）取而代之：
- * 同名座位以 priority:-1 影子注册（最低者优先渲染），主会话原样委托原生
- * 条目，子代理会话改用自有的会话级 ModelDirectory——复用原生组件，外观与
- * 交互完全一致。
- *
- * 宿主契约（均从安装的运行时核实）：
- *  - window.__ModuleLoader__.load({ id, factory })；id 必须等于包名。factory 的
- *    require 只够到冻结基线模块表；非基线包经 dsh.client.external 声明后可
- *    require('<pkg>/client')。
- *  - ctx.slots.register 同名座位同 priority 注册会抛错，必须显式 priority:-1；
- *    不得重新声明 children（重复声明抛错），因此没有 renderSlot prop，用替身
- *    (key, owner, opts) => opts?.fallback ?? null。
- *  - ctx.slots.entries(name) 取条目（options.priority / component），
- *    ctx.slots.subscribe(name, fn) 等原生条目就位。
- *  - ModelDirectory 构造序（asar directory.ts:60-98）：(sessions, sessionId,
- *    available, catalog, projected, isBlank, track?)。
+ * 在输入框右侧为可续传子代理追加原生 ModelSelect。
+ * 子代理通过 subagentModel.selectModel 写会话记录而不激活代理；
+ * 主会话的模型座位、菜单选项和 /model 均由 DSH 原生注册提供。
  */
 
 window.__ModuleLoader__.load({
@@ -34,10 +17,10 @@ window.__ModuleLoader__.load({
 
     /** 包名兼模块表 id。 */
     const PACKAGE = 'dsh-subagent-model-switch'
-    /** 影子座位目标：输入框模型座位（single/session）。 */
-    const SLOT = 'conversation.input.model'
-    /** 影子条目的优先级：最低者渲染；同 priority 重名注册会抛错。 */
-    const SHADOW_PRIORITY = -1
+    const RIGHT_SLOT = 'conversation.input.right'
+    const NATIVE_SLOT = 'conversation.input.model'
+    const NATIVE_LABEL_SLOT = 'conversation.input.model.label'
+    const NATIVE_OPTIONS_SLOT = 'conversation.input.model.options'
 
     /** 自有 Remote 贡献（源码模式，无 zod、无生成物；编解码仅做恒等透传）。 */
     const passthrough = () => ({ parse: (value) => value })
@@ -58,14 +41,6 @@ window.__ModuleLoader__.load({
         result: { mode: 'strict', typeSymbol: PACKAGE + '/types#SubagentModelSelectResult', create: passthrough },
       }],
     }
-
-    /** 字符串标记可安全穿过 React createElement 的 props 复制。 */
-    const DELEGATE = '__dshSubagentModelSwitchDelegateSessionId'
-    const SUBAGENT_FACE = '__dshSubagentModelSwitchFace'
-    /** 空目录快照：占位面需要合法 store，但永远不会被真正渲染读取。 */
-    const EMPTY_DIRECTORY_STATE = Object.freeze({
-      current: null, routable: null, groups: [], failures: [], status: 'idle', pending: null, error: null,
-    })
 
     function safeRequire(req, name) {
       try {
@@ -211,8 +186,7 @@ window.__ModuleLoader__.load({
         const liveDirectories = new Set()
 
         /**
-         * 取某子代理会话的共享目录（惰性创建）。会话没有 live 绑定时返回
-         * undefined，座位隐藏到下一次注入。
+         * 惰性创建子代理会话的共享目录；没有 live 绑定时不显示选择器。
          */
         const directoryFor = (sessionId) => {
           const binding = ctx.sessions.binding(sessionId)
@@ -284,95 +258,44 @@ window.__ModuleLoader__.load({
           return directory
         }
 
-        /** 占位面用的共享空目录（永不加载、永不选择）。 */
-        const emptyDirectory = createSnapshotStore({ ...EMPTY_DIRECTORY_STATE })
         const resolveText = (text) => ctx.locale.resolveText(text)
-        const unavailableSelect = () => Promise.resolve(undefined)
-        const noop = () => {}
+        // 原生条目拥有这两个独占的子槽声明；不要按注册顺序或优先级选组件。
+        const getNativeModelSelect = () => ctx.slots.entries(NATIVE_SLOT).find((entry) => (
+          typeof entry.component === 'function'
+          && entry.children?.[NATIVE_LABEL_SLOT] !== undefined
+          && entry.children?.[NATIVE_OPTIONS_SLOT] !== undefined
+        ))?.component
+        const subscribeNativeModel = (listener) => ctx.slots.subscribe(NATIVE_SLOT, listener)
+        // 追加条目不拥有原生子槽。保留内置模型标签，不渲染主会话的菜单扩展。
+        const renderSubagentModelSlot = (key, _owner, opts) => (
+          key === NATIVE_LABEL_SLOT ? opts?.fallback ?? null : null
+        )
 
-        /** 读取 StoredEntry 或 register options 上的 inject 面。 */
-        const entryInject = (entry) => {
-          if (typeof entry?.inject === 'function') return entry.inject
-          if (typeof entry?.options?.inject === 'function') return entry.options.inject
-          return undefined
-        }
-
-        /** 找原生座位条目：priority 非 -1（本插件的影子条目）且带组件的活条目。 */
-        const findNativeEntry = () => {
-          if (typeof ctx.slots.entries !== 'function') return undefined
-          let list
-          try {
-            list = ctx.slots.entries(SLOT)
-          } catch {
-            return undefined
-          }
-          if (!Array.isArray(list)) return undefined
-          return list.find((entry) => {
-            const priority = entry?.options?.priority ?? entry?.priority
-            return priority !== SHADOW_PRIORITY && typeof entry?.component === 'function'
-          })
-        }
-
-        /**
-         * 座位注入面：主会话原样委托原生条目；子代理会话换成本插件的目录。
-         * @param {string} sessionId 座位所属会话
-         */
-        const injectFace = (sessionId) => {
-          if (ctx.sessions.subagentAddress(sessionId) === undefined) {
-            const native = findNativeEntry()
-            const inject = entryInject(native)
-            if (native !== undefined && inject !== undefined) return inject(sessionId)
-            // 原生条目尚未就位：占位面带委托标记，Wrapper 渲染期再取真正面
-            return {
-              [DELEGATE]: sessionId,
-              available: false,
-              directory: emptyDirectory,
-              load: noop,
-              resolveText,
-              select: unavailableSelect,
-            }
-          }
+        function ContinuableModelSelect({ sessionId, locked, t }) {
+          const ModelSelect = React.useSyncExternalStore(subscribeNativeModel, getNativeModelSelect)
+          if (ModelSelect === undefined) return null
           const directory = directoryFor(sessionId)
-          if (directory === undefined) {
-            return { [SUBAGENT_FACE]: true, available: false, directory: emptyDirectory, load: noop, resolveText, select: unavailableSelect }
-          }
-          return {
-            [SUBAGENT_FACE]: true,
+          if (directory === undefined) return null
+          return h(ModelSelect, {
+            locked,
+            t,
             available: true,
             directory: directory.store,
             load: () => { directory.load().catch(() => { /* 错误落在目录 store 上 */ }) },
             resolveText,
             select: (selection) => directory.select(selection),
-          }
+            renderSlot: renderSubagentModelSlot,
+          })
         }
 
-        /**
-         * 影子条目组件：渲染原生座位组件，props 原样透传并补 renderSlot 替身。
-         * 原生条目注册时序不保证：未就位时渲染 null，并订阅座位键的注册变更
-         * 等它就位。
-         */
-        const Wrapper = (props) => {
-          const [, force] = React.useReducer((tick) => tick + 1, 0)
-          const native = findNativeEntry()
-          React.useEffect(() => {
-            // 在原生条目已就位时也监听卸载/替换，保持委托组件指向当前条目。
-            if (typeof ctx.slots.subscribe === 'function') return ctx.slots.subscribe(SLOT, force)
-            if (typeof ctx.on === 'function') {
-              return ctx.on('slots/changed', (key) => { if (key === SLOT) force() })
-            }
-            return undefined
-          }, [])
-          if (native === undefined) return null
-          let face = props
-          const nativeInject = entryInject(native)
-          if (props[DELEGATE] !== undefined && nativeInject !== undefined) {
-            face = { ...nativeInject(props[DELEGATE]) }
-          }
-          return h(native.component, {
-            ...props,
-            ...face,
-            renderSlot: (key, owner, opts) => opts?.fallback ?? null,
-          })
+        function SubagentModelSelect({ sessionId, useSession, t }) {
+          // 右槽只有在有 input 时才渲染，且不透出 InputBar 的 inert 状态。
+          // 与原生一样按 removed 锁定，不因发送中或业务 block 锁定选模。
+          const locked = useSession((session) => (
+            session.subagent?.address.mode === 'continuable' ? session.removed : undefined
+          ))
+          if (locked === undefined) return null
+          return h(ContinuableModelSelect, { sessionId, locked, t })
         }
 
         // 连接重置与模型目录相关宿主事件：与原生目录同样的刷新时机。
@@ -417,21 +340,13 @@ window.__ModuleLoader__.load({
           }
         }, 'subagent-model-switch: directories')
 
-        // 自有 Remote 命名空间就位后再注册影子座位，保证选择调用可达
+        // 自有 Remote 命名空间就位后，在模型座位旁追加一个独立条目。
         ctx.inject(['remote.subagentModel'], (scope) => {
-          scope.slots.inject(SLOT, () => {
-            try {
-              return scope.slots.register({
-                name: SLOT,
-                priority: SHADOW_PRIORITY,
-                locale: 'model',
-                inject: injectFace,
-              }, Wrapper)
-            } catch (error) {
-              console.error('[subagent-model-switch] seat registration failed', error)
-              return () => {}
-            }
-          })
+          scope.slots.inject(RIGHT_SLOT, () => scope.slots.register({
+            name: RIGHT_SLOT,
+            id: PACKAGE,
+            locale: 'model',
+          }, SubagentModelSelect))
         })
       },
     }
