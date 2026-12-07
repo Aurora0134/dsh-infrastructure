@@ -17,6 +17,12 @@
  * The client half puts the "创造模式" switch beside the mode chip and selects the
  * composed id on the blank session.
  *
+ * A Host `onEnabledChange` switch composes on top of that: the composed presets
+ * stay registered in every state, so sessions already bound to them still
+ * resolve by id. While the switch is off the shipped Creator preset returns to
+ * the roster and its `defaultId` passes through, and only the composed ids
+ * stay hidden: no new entries, old ones alive.
+ *
  * Each composition also appends the shipped Creator persona sentence to the
  * base persona row: that sentence is the model-facing creator-mode marker, and
  * without it the model treats a composed session as non-creation.
@@ -43,8 +49,11 @@ const PTC_CREATION = 'ptc-creation'
 const MINIMAL_CREATION = 'minimal-creation'
 const CORDIS = 'cordis'
 
-/** Ids hidden from the client roster: the creation composites plus the shipped creator preset. */
-const HIDDEN_IDS = new Set([CORDIS, PTC_CREATION, MINIMAL_CREATION])
+/** Composed ids this plugin owns; they stay hidden from the roster in every switch state. */
+const COMPOSED_IDS = new Set([PTC_CREATION, MINIMAL_CREATION])
+
+/** Ids hidden from the client roster while enabled: the creation composites plus the shipped creator preset. */
+const HIDDEN_IDS = new Set([CORDIS, ...COMPOSED_IDS])
 
 /**
  * The persona sentence the shipped Creator preset adds after the shared
@@ -60,19 +69,101 @@ function messageOf(error) {
   return error instanceof Error ? error.message : String(error)
 }
 
-/** Resolve the packaged Harness root that holds `node_modules/@deepseek-ai`. */
-function packagedDshRoot() {
+/**
+ * Bind the module switch to the Host options. The initial state comes from
+ * `isEnabled()` when present, and `onEnabledChange` keeps it current; its
+ * callback receives booleans and runs synchronously once at registration. The
+ * default (options missing, or reads failing) leaves the module enabled exactly
+ * like the original plugin. The unsubscribe is held by `ctx.effect`.
+ * @param {object} ctx Cordis context of this plugin.
+ * @param {object | undefined} options Host options of this activation.
+ * @returns {{ enabled: boolean }} Mutable switch state.
+ */
+function bindEnabled(ctx, options) {
+  const state = { enabled: true }
+  if (typeof options?.isEnabled === 'function') {
+    try {
+      state.enabled = options.isEnabled() === true
+    } catch (error) {
+      ctx.logger?.warn?.(`creator-overlay: cannot read the enabled state: ${messageOf(error)}`)
+    }
+  }
+  const onEnabledChange = typeof options?.onEnabledChange === 'function' ? options.onEnabledChange : undefined
+  if (onEnabledChange === undefined) return state
+  let unsubscribe
+  try {
+    unsubscribe = onEnabledChange((enabled) => {
+      state.enabled = enabled === true
+    })
+  } catch (error) {
+    ctx.logger?.warn?.(`creator-overlay: cannot bind the enabled switch: ${messageOf(error)}`)
+    return state
+  }
+  ctx.effect(() => () => {
+    try {
+      if (typeof unsubscribe === 'function') unsubscribe()
+    } catch (error) {
+      ctx.logger?.warn?.(`creator-overlay: cannot unsubscribe the enabled switch: ${messageOf(error)}`)
+    }
+  }, 'creator-overlay.enabledSwitch')
+  return state
+}
+
+/**
+ * Resolve the install anchors that may hold the shipped `@deepseek-ai` packages:
+ * the packaged Desktop root first, then `DSH_INSTALL_DIR`, which the CLI and
+ * Web hosts export regardless of Electron.
+ * @returns {string[]}
+ */
+function installAnchors() {
+  const anchors = []
   if (typeof process.resourcesPath === 'string' && process.resourcesPath.length > 0) {
-    return path.join(process.resourcesPath, 'app.asar', 'dsh')
+    anchors.push(path.join(process.resourcesPath, 'app.asar', 'dsh'))
+  }
+  if (typeof process.env.DSH_INSTALL_DIR === 'string' && process.env.DSH_INSTALL_DIR.length > 0) {
+    anchors.push(process.env.DSH_INSTALL_DIR)
+  }
+  return anchors
+}
+
+/**
+ * Resolve one shipped package directory from an install anchor. An anchor is
+ * either a root with `node_modules/@deepseek-ai` below it (packaged Desktop,
+ * source checkout) or the installed `@deepseek-ai/dsh` package itself, whose
+ * siblings are the shipped packages (npm, pnpm).
+ * @param {string} anchor
+ * @param {string} packageName
+ * @returns {string | undefined}
+ */
+function shippedPackageDir(anchor, packageName) {
+  for (const candidate of [
+    path.join(anchor, 'node_modules', '@deepseek-ai', packageName),
+    path.join(anchor, '..', packageName),
+  ]) {
+    if (existsSync(path.join(candidate, 'package.json'))) return candidate
+  }
+  return undefined
+}
+
+/**
+ * Find the first install anchor that resolves one shipped package directory.
+ * @param {string} packageName
+ * @returns {string | undefined}
+ */
+function resolveShippedPackage(packageName) {
+  for (const anchor of installAnchors()) {
+    const dir = shippedPackageDir(anchor, packageName)
+    if (dir !== undefined) return dir
   }
   return undefined
 }
 
 /** The directory holding the creation skills shipped with `@deepseek-ai/dsh-agent-preset`. */
-function creationSkillsDir(dshRoot) {
-  if (dshRoot === undefined) return undefined
-  const dir = path.join(dshRoot, 'node_modules', '@deepseek-ai', 'dsh-agent-preset', 'skills')
-  return existsSync(dir) ? dir : undefined
+function creationSkillsDir() {
+  const dir = resolveShippedPackage('dsh-agent-preset')
+  if (dir === undefined) return undefined
+  const skills = path.join(dir, 'skills')
+  return existsSync(skills) ? skills : undefined
 }
 
 /**
@@ -219,9 +310,10 @@ function patchServiceMethod(ctx, service, method, wrap) {
  * creation mode now that Creator is no longer a selectable mode.
  * @param {object} ctx
  * @param {object} service
+ * @param {{ enabled: boolean }} state Host switch state.
  * @returns {boolean} whether the effective default is now guarded
  */
-function patchDefaultId(ctx, service) {
+function patchDefaultId(ctx, service, state) {
   const found = findDescriptor(service, 'defaultId')
   if (typeof found?.descriptor.get !== 'function') {
     ctx.logger?.warn?.('creator-overlay: default preset getter is unavailable; a saved hidden default stays effective')
@@ -233,7 +325,10 @@ function patchDefaultId(ctx, service) {
       ...found.descriptor,
       get() {
         const id = getter.call(this)
-        return typeof id === 'string' && HIDDEN_IDS.has(id) ? 'standard' : id
+        // Enabled guards the whole hidden set; disabled releases the shipped
+        // Creator preset while the composed ids keep their guard.
+        const hidden = state.enabled ? HIDDEN_IDS : COMPOSED_IDS
+        return typeof id === 'string' && hidden.has(id) ? 'standard' : id
       },
     })
   } catch (error) {
@@ -254,22 +349,23 @@ function patchDefaultId(ctx, service) {
  * Register the Host half.
  * @param {object} ctx Cordis context of this plugin
  */
-export async function apply(ctx) {
+export async function apply(ctx, options = {}) {
+  const state = bindEnabled(ctx, options)
   const hasProfile = ctx.get('profileContext') !== undefined
-  const dshRoot = packagedDshRoot()
-  const skillsDir = creationSkillsDir(dshRoot)
-  if (dshRoot === undefined) {
-    ctx.logger?.warn?.('creator-overlay: packaged Harness root not found; child rows resolve against the profile base')
+  const anchors = installAnchors()
+  const skillsDir = creationSkillsDir()
+  if (anchors.length === 0) {
+    ctx.logger?.warn?.('creator-overlay: no install anchor found; child rows resolve against the profile base')
   }
   if (skillsDir === undefined) {
     ctx.logger?.warn?.('creator-overlay: creation skill directory not found; the creation presets will lack the shipped skills')
   }
 
   // Child rows resolve from the declaring context's base URL. Point that base
-  // at the packaged Harness packages so the copied rows keep resolving the
+  // at the shipped Harness packages so the copied rows keep resolving the
   // shipped plugin names exactly like the built-in presets do.
-  const baseDir = dshRoot === undefined ? undefined : path.join(dshRoot, 'node_modules', '@deepseek-ai', 'dsh-web-app')
-  const baseUrl = baseDir !== undefined && existsSync(baseDir) ? pathToFileURL(`${baseDir}${path.sep}`).href : undefined
+  const baseDir = resolveShippedPackage('dsh-web-app')
+  const baseUrl = baseDir !== undefined ? pathToFileURL(`${baseDir}${path.sep}`).href : undefined
   const scope = baseUrl === undefined ? ctx : ctx.extend({ baseUrl })
   const presets = scope.agentPresets
 
@@ -314,15 +410,18 @@ export async function apply(ctx) {
     }
   }, 'creator-overlay: composed presets')
 
-  // Hide the creation compositions (and the shipped Creator preset) from the
-  // client roster. The registry still resolves them for session binding.
+  // Hide the creation compositions (and, while enabled, the shipped Creator
+  // preset) from the client roster. The registry still resolves them for
+  // session binding, so sessions already bound to a composed id keep working
+  // when the switch turns off.
   patchServiceMethod(ctx, ctx.agentPresets, 'remoteExportList', (original) => async function patchedRoster(...args) {
     const roster = await original.apply(this, args)
     if (roster === null || typeof roster !== 'object' || !Array.isArray(roster.presets)) return roster
-    return { ...roster, presets: roster.presets.filter((row) => !HIDDEN_IDS.has(row?.id)) }
+    const hidden = state.enabled ? HIDDEN_IDS : COMPOSED_IDS
+    return { ...roster, presets: roster.presets.filter((row) => !hidden.has(row?.id)) }
   })
 
   // A profile that still saves Creator as its new-task default must not start
   // every session in creation mode now that Creator is no longer selectable.
-  patchDefaultId(ctx, ctx.agentPresets)
+  patchDefaultId(ctx, ctx.agentPresets, state)
 }

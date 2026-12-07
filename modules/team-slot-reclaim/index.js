@@ -8,7 +8,9 @@
  * releases the Agent behind it, returns its in-progress tasks to the board, and records the
  * removal so the freed slot survives a restart or a rebuilt projection.
  *
- * It registers nothing when the Agent Teams service is absent.
+ * It registers nothing when the Agent Teams service is absent, and a Host
+ * `onEnabledChange` switch removes the tool and stops new registrations while
+ * off — recorded removals stay in force either way.
  */
 import { readFileSync } from 'node:fs'
 import { mkdir, rename, writeFile } from 'node:fs/promises'
@@ -271,9 +273,10 @@ async function deleteTeammate(ctx, ledger, caller, rawTarget) {
  * Build the model-facing definition of `delete_teammate`.
  * @param {object} ctx Injected context with the Agent Teams services.
  * @param {{ entries: Map<string, Map<string, string>>, remember: Function }} ledger Removal ledger.
+ * @param {{ enabled: boolean }} state Host switch state.
  * @returns {object} Tool definition for `tools.register`.
  */
-function defineDeleteTool(ctx, ledger) {
+function defineDeleteTool(ctx, ledger, state) {
   return {
     name: 'delete_teammate',
     description:
@@ -313,6 +316,9 @@ function defineDeleteTool(ctx, ledger) {
         : 'Delete teammate',
     }),
     async execute(args, exec) {
+      // Disposal already unregisters the tool when the switch turns off; this
+      // guard covers any registration that escaped disposal.
+      if (!state.enabled) throw new Error('delete_teammate is disabled in the current settings')
       const agent = exec?.agent
       if (agent === undefined) throw new Error('delete_teammate needs a calling Agent')
       return await deleteTeammate(ctx, ledger, agent, args?.target)
@@ -321,13 +327,59 @@ function defineDeleteTool(ctx, ledger) {
 }
 
 /**
- * Register the tool on every live and future Lead scope, enforce the name reservation, and
- * unwind everything on disposal.
- * @param {object} ctx Injected context with the Agent Teams services.
+ * Bind the enabled switch to the Host `onEnabledChange` option. The callback
+ * receives booleans and runs synchronously once at registration, and repeated
+ * same-value callbacks are ignored, so toggling never re-wraps anything. The
+ * unsubscribe is held by `ctx.effect`.
+ * @param {object} ctx Injected context used for effects and logging.
+ * @param {object | undefined} options Host options of this activation.
+ * @param {{ enabled: boolean }} state Mutable switch state.
+ * @param {() => void} onEnabled Runs after a disabled state turns enabled.
+ * @param {() => void} onDisabled Runs after an enabled state turns disabled.
  * @returns {void}
  */
-function install(ctx) {
+function bindEnabledSwitch(ctx, options, state, onEnabled, onDisabled) {
+  const onEnabledChange = typeof options?.onEnabledChange === 'function' ? options.onEnabledChange : undefined
+  if (onEnabledChange === undefined) return
+  let unsubscribe
+  try {
+    unsubscribe = onEnabledChange((enabled) => {
+      const next = enabled === true
+      if (next === state.enabled) return
+      state.enabled = next
+      if (next) onEnabled()
+      else onDisabled()
+    })
+  } catch (error) {
+    ctx.logger?.warn?.(`team-slot-reclaim: cannot bind the enabled switch: ${messageOf(error)}`)
+    return
+  }
+  ctx.effect(() => () => {
+    try {
+      if (typeof unsubscribe === 'function') unsubscribe()
+    } catch (error) {
+      ctx.logger?.warn?.(`team-slot-reclaim: cannot unsubscribe the enabled switch: ${messageOf(error)}`)
+    }
+  }, 'team-slot-reclaim.enabledSwitch')
+}
+
+/**
+ * Register the tool on every live and future Lead scope, enforce the name reservation,
+ * bind the Host enabled switch, and unwind everything on disposal.
+ * @param {object} ctx Injected context with the Agent Teams services.
+ * @param {object | undefined} options Host options of this activation.
+ * @returns {void}
+ */
+function install(ctx, options = {}) {
   const ledger = createLedger(ctx)
+  const state = { enabled: true }
+  if (typeof options?.isEnabled === 'function') {
+    try {
+      state.enabled = options.isEnabled() === true
+    } catch (error) {
+      ctx.logger?.warn?.(`team-slot-reclaim: cannot read the enabled state: ${messageOf(error)}`)
+    }
+  }
   const restoreSpawnGuard = guardSpawnNames(ctx, ledger.entries)
   /** @type {Map<object, () => void>} */
   const installed = new Map()
@@ -340,13 +392,30 @@ function install(ctx) {
       return
     }
     if (membership?.role !== 'lead') return
+    // Recorded removals keep healing the roster whatever the switch says.
     reapplyRemovals(ctx, ledger.entries, agent)
+    if (!state.enabled) return
     try {
-      installed.set(agent, agent.ctx.tools.register(defineDeleteTool(ctx, ledger)))
+      installed.set(agent, agent.ctx.tools.register(defineDeleteTool(ctx, ledger, state)))
     } catch (error) {
       ctx.logger?.warn?.(`team-slot-reclaim: could not install delete_teammate for agent "${agent.id}": ${messageOf(error)}`)
     }
   }
+  const uninstallAll = () => {
+    for (const dispose of installed.values()) dispose()
+    installed.clear()
+  }
+  // Bind before the first scan: the synchronous initial callback settles the
+  // switch state, so a disabled start registers nothing at all.
+  bindEnabledSwitch(
+    ctx,
+    options,
+    state,
+    () => {
+      for (const agent of ctx.agents.list()) maybeInstall(agent)
+    },
+    uninstallAll,
+  )
   for (const agent of ctx.agents.list()) maybeInstall(agent)
   ctx.on('agent/created', ({ agent }) => maybeInstall(agent))
   ctx.on('agent/disposed', ({ agent }) => {
@@ -364,8 +433,7 @@ function install(ctx) {
     if (agent !== undefined) reapplyRemovals(ctx, ledger.entries, agent)
   })
   ctx.effect(() => () => {
-    for (const dispose of installed.values()) dispose()
-    installed.clear()
+    uninstallAll()
     restoreSpawnGuard()
   }, 'team-slot-reclaim.scopedTool')
 }
@@ -373,9 +441,10 @@ function install(ctx) {
 /**
  * Register the Host half. Inert unless the Agent Teams domain is mounted.
  * @param {object} ctx Cordis context of this plugin.
+ * @param {object | undefined} options Host options of this activation.
  */
-export function apply(ctx) {
+export function apply(ctx, options = {}) {
   ctx.inject(['agentTeams', 'subagents', 'sessionProjections', 'sessions'], (scoped) => {
-    install(scoped)
+    install(scoped, options)
   })
 }
