@@ -50,22 +50,45 @@ window.__ModuleLoader__.load({
       }
     }
 
-    /** 去掉堆栈的错误文本。 */
-    function messageOf(error) {
-      return error instanceof Error ? error.message : String(error)
+    /** 用已安装协议的 RemoteError，保证原生 ModelSelect 能识别失败结果。 */
+    const RemoteError = safeRequire(require, '@deepseek-ai/dsh-typert-protocol')?.RemoteError
+
+    /** RemoteError 由协议包按标记与 code 跨模块识别；非对象或异常访问都视为本地故障。 */
+    function isRemoteFailure(error) {
+      try {
+        return typeof error === 'object' && error !== null
+          && error.isDSHRemoteError === true
+          && typeof error.code === 'string'
+      } catch {
+        return false
+      }
     }
 
-    /** 将 Remote 调用设置/传输异常折叠为原生选择器可消费的 RemoteResult。 */
-    const selectionFailureResult = (error) => error?.isDSHRemoteError === true && typeof error.code === 'string'
-      ? { ok: false, error }
-      : {
-        ok: false,
-        error: {
-          code: 'gateway/internal',
-          message: 'client api: subagentModel/selectModel failed: ' + messageOf(error),
-          details: { endpoint: 'subagentModel/selectModel' },
-        },
+    /** 错误值可任意 throw；即使读取 message 或字符串化失败也要返回可展示文本。 */
+    function messageOf(error) {
+      try {
+        if (error instanceof Error && typeof error.message === 'string') return error.message
+      } catch {
+        /* 继续尝试安全字符串化 */
       }
+      try {
+        return String(error)
+      } catch {
+        return 'Unknown error'
+      }
+    }
+
+    /** 将 Remote 调用设置/传输异常折叠为原生 Gateway 的 RemoteError 失败结果。 */
+    function selectionFailureResult(error) {
+      if (isRemoteFailure(error)) return { ok: false, error }
+      const message = messageOf(error)
+      const endpoint = 'subagentModel/selectModel'
+      const errorMessage = 'client api: ' + endpoint + ' failed: ' + message
+      if (typeof RemoteError !== 'function') {
+        throw new Error('@deepseek-ai/dsh-typert-protocol RemoteError is unavailable')
+      }
+      return { ok: false, error: new RemoteError('gateway/internal', errorMessage, {}) }
+    }
     const invokeSelectModel = (selectModel, request) => (
       Promise.resolve().then(() => selectModel(request)).catch(selectionFailureResult)
     )
@@ -185,7 +208,7 @@ window.__ModuleLoader__.load({
     return {
       inject: ['slots', 'locale', 'sessions', 'remote', 'remote.session'],
       apply(ctx) {
-        if (typeof createSnapshotStore !== 'function' || typeof ModelDirectory !== 'function') {
+        if (typeof createSnapshotStore !== 'function' || typeof ModelDirectory !== 'function' || typeof RemoteError !== 'function') {
           console.warn('[subagent-model-switch] required browser modules are unavailable; the subagent model seat stays off')
           return
         }
