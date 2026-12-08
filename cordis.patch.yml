@@ -26,3 +26,12 @@
 
     - id: dsh-infrastructure-command-execution
       name: '@aurora0/dsh-infrastructure/command-execution'
+
+# On upgrades, the standalone plain-shell bundle may still contribute these
+# rows. Keep its executors out of the shared shell realm while this bundle owns it.
+- id: pwsh-local
+  name: '@deepseek-ai/dsh-pwsh-local'
+  disabled: true
+- id: bash-local
+  name: '@deepseek-ai/dsh-bash-local'
+  disabled: true
