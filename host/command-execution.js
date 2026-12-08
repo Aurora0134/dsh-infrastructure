@@ -1,5 +1,4 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
-import { join } from 'node:path'
 import { loadInstalled } from './installed.js'
 import * as gate from '../modules/plain-shell/index.js'
 
@@ -12,27 +11,68 @@ const blocked = 'Command execution settings changed. Retry the command with the 
 
 const approvalFields = ['gate', 'dangerousPatterns']
 
-/** Read overrides for the retired standalone row without activating it. */
+/**
+ * Rows from earlier packages whose saved command policy this router keeps
+ * honoring: the standalone gate row, and the command row as the pre-rename
+ * merged bundle named it. The Loader drops a patch whose asserted name no
+ * longer matches, and after the old bundle is disabled the row is gone
+ * entirely, so both forms are read straight from the profile's patch layers.
+ */
+const retiredRows = [
+  { id: 'plain-shell-gate', names: [undefined, 'dsh-plain-shell'] },
+  { id: 'dsh-infrastructure-command-execution', names: ['@aurora0/dsh-infrastructure/command-execution'] },
+]
+
+/** Configs the patch layers save for retired rows, in layer order. */
+function retiredConfigs(patches) {
+  const found = []
+  const take = row => {
+    const retired = row && retiredRows.find(({ id, names }) => id === row.id && names.includes(row.name))
+    if (retired && row.config && typeof row.config === 'object') found.push(row.config)
+  }
+  for (const patch of patches) {
+    if (patch.insert) {
+      const walk = rows => {
+        for (const row of rows ?? []) {
+          take(row)
+          if (row.group) walk(row.config)
+        }
+      }
+      walk(patch.insert)
+    } else {
+      take(patch)
+    }
+  }
+  return found
+}
+
+/**
+ * Command policy saved by a retired row, for fields this row leaves unset.
+ * The saved config is read when the router mounts, so a later edit applies on
+ * the next command-mode change.
+ */
 function approvalConfig(ctx, config) {
   config ??= {}
   const profile = ctx.get('profileContext')
   const inheritedFields = approvalFields.filter(field => !Object.hasOwn(config, field))
   if (!profile || !inheritedFields.length) return config
 
-  const { loadOptionalPatches, PROFILE_PATCH_FILENAME } = loadInstalled('@deepseek-ai/dsh-app-boot')
+  const { readProfilePatches } = loadInstalled('@deepseek-ai/dsh-app-boot')
   const { interpolate } = loadInstalled('@deepseek-ai/cordis-plugin-loader')
-  const profilePatches = loadOptionalPatches(gate.name, profile.patchPath) ?? []
-  const homePatches = loadOptionalPatches(gate.name, join(profile.home, PROFILE_PATCH_FILENAME)) ?? []
-  // Like a Loader row override, the last matching config replaces the full config.
-  const legacy = [...profilePatches, ...homePatches, ...profile.overlays].findLast(patch =>
-    patch.id === 'plain-shell-gate' && !patch.insert && (!patch.name || patch.name === gate.name)
-    && Object.hasOwn(patch, 'config'),
-  )?.config
-  if (legacy == null) return config
-  const resolved = { ...config }
-  for (const field of inheritedFields) {
-    if (Object.hasOwn(legacy, field)) resolved[field] = interpolate(ctx, legacy[field])
+  let saved
+  try {
+    // The profile composes bundle, profile, home and launch-overlay layers in this order.
+    saved = retiredConfigs(readProfilePatches('dsh', profile)).at(-1)
+  } catch (error) {
+    ctx.logger?.warn?.('dsh-infrastructure: cannot read saved command approval settings: ' + String(error))
+    return config
   }
+  if (saved == null) return config
+  const fields = inheritedFields.filter(field => Object.hasOwn(saved, field))
+  if (fields.length === 0) return config
+  ctx.logger?.warn?.('dsh-infrastructure: keeping command approval settings saved by an earlier package: ' + fields.join(', '))
+  const resolved = { ...config }
+  for (const field of fields) resolved[field] = interpolate(ctx, saved[field])
   return resolved
 }
 
