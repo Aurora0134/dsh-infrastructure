@@ -1,4 +1,4 @@
-# Live subagent allowlist
+# Live subagent model selection
 
 The selectable models under Settings → Subagents → Model selection are an authorization record per conversation: a new conversation copies the settings of that moment, a subagent conversation copies the record of its parent, and nothing is written when the parent has no record. This plugin makes the record follow the settings.
 

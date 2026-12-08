@@ -1,7 +1,7 @@
 {
   "meta": {
-    "title": "Live subagent allowlist",
-    "description": "Applies subagent model allowlist edits to conversations that are already open, instead of only to new ones.",
+    "title": "Live subagent model selection",
+    "description": "Applies changes to the models agents may choose for subagents to conversations that are already open, not only to new ones.",
     "detail": "docs/DETAIL.en.md"
   }
 }
