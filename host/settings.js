@@ -1,32 +1,48 @@
 /**
  * 读取宿主当前的白名单设置。
  *
- * 优先读宿主服务持有的 volatile 配置引用——设置保存时 Loader 原地替换它，不重建
- * 插件，因此这里读到的永远是当前值。读不到时退回设置文档，按命名空间挑选。
+ * 宿主把这份设置的两个字段声明为 volatile：Loader 保存时原地替换引用，不重建插件，
+ * 因此读服务持有的引用就是读当前值。服务不可用时退回设置文档，只认它自己的命名
+ * 空间——别的插件碰巧有同名字段也不该被当成本设置。
  *
  * @module dsh-subagent-allowlist-live/host/settings
  */
 
 /** 该设置在宿主里的装载项 id，同时是设置文档的命名空间。 */
-const PREFERRED_NAMESPACE = 'model-selection'
+const SETTINGS_NAMESPACE = 'subagent-model-selection-settings'
 
 /**
- * 从任意候选里取出本插件认识的形状。
+ * 取出 volatile 引用的当前值；普通值原样返回。
+ * @param {unknown} value 字段
+ * @returns {unknown} 当前值
+ */
+function readValue(value) {
+  if (value === null || typeof value !== 'object') return value
+  if (typeof value.get !== 'function') return value
+  try {
+    return value.get()
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * 把候选收成设置视图。
  * @param {unknown} value 候选配置
- * @returns {{enabled: boolean, allowedModels: unknown} | undefined} 设置视图
+ * @returns {{enabled: boolean, allowedModels: unknown[]} | undefined} 设置视图
  */
 function shape(value) {
   if (value === null || typeof value !== 'object') return undefined
-  const enabled = value.enabled
-  const allowedModels = value.allowedModels
-  if (typeof enabled !== 'boolean' || allowedModels === undefined) return undefined
+  const enabled = readValue(value.enabled)
+  const allowedModels = readValue(value.allowedModels)
+  if (typeof enabled !== 'boolean' || !Array.isArray(allowedModels)) return undefined
   return { enabled, allowedModels }
 }
 
 /**
  * 直接问宿主服务要当前配置。
  * @param {object} ctx 插件上下文
- * @returns {{enabled: boolean, allowedModels: unknown} | undefined} 设置视图
+ * @returns {{enabled: boolean, allowedModels: unknown[]} | undefined} 设置视图
  */
 function fromService(ctx) {
   const service = ctx.get('subagentModelSelection')
@@ -52,7 +68,7 @@ function entriesOf(document) {
 /**
  * 从设置文档里认出本设置。
  * @param {object} ctx 插件上下文
- * @returns {{enabled: boolean, allowedModels: unknown} | undefined} 设置视图
+ * @returns {{enabled: boolean, allowedModels: unknown[]} | undefined} 设置视图
  */
 function fromDocument(ctx) {
   const settings = ctx.get('settings')
@@ -63,22 +79,20 @@ function fromDocument(ctx) {
   } catch {
     return undefined
   }
-  let fallback
   for (const entry of entries) {
     if (entry === null || typeof entry !== 'object') continue
-    const value = shape(entry.value ?? entry.config ?? entry.current)
-    if (value === undefined) continue
     const namespace = typeof entry.ns === 'string' ? entry.ns : entry.id
-    if (typeof namespace === 'string' && namespace.includes(PREFERRED_NAMESPACE)) return value
-    if (fallback === undefined) fallback = value
+    if (typeof namespace !== 'string') continue
+    if (namespace !== SETTINGS_NAMESPACE && !namespace.endsWith('model-selection-settings')) continue
+    return shape(entry.value ?? entry.config ?? entry.current)
   }
-  return fallback
+  return undefined
 }
 
 /**
  * 取当前设置；拿不到就返回 undefined，本插件据此完全不介入。
  * @param {object} ctx 插件上下文
- * @returns {{enabled: boolean, allowedModels: unknown} | undefined} 设置视图
+ * @returns {{enabled: boolean, allowedModels: unknown[]} | undefined} 设置视图
  */
 export function liveConfig(ctx) {
   if (ctx === null || typeof ctx !== 'object' || typeof ctx.get !== 'function') return undefined

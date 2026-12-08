@@ -14,10 +14,11 @@
     "allowlist"
   ],
   "engines": {
-    "dsh": ">=0.2.2-rc.5 <0.2.3"
+    "dsh": ">=0.2.2-rc.5 <0.2.3-0"
   },
   "exports": {
     ".": "./index.js",
+    "./package.json": "./package.json",
     "./locale/*.json": "./locale/*.json",
     "./icon": "./icon.svg"
   },

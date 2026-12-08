@@ -33,10 +33,13 @@ function describe(error) {
  * @returns {void}
  */
 export function apply(ctx) {
+  const owner = {}
+  const memory = { stuck: new WeakMap() }
+  const reported = new Set()
   let disposed = false
   let scheduled = null
   let announced = false
-  const reported = new Set()
+  let targets = null
 
   /**
    * 同一类问题只说明一次，避免每个会话都刷一条。
@@ -58,16 +61,23 @@ export function apply(ctx) {
   const run = () => {
     scheduled = null
     if (disposed) return
+    const only = targets
+    targets = null
     let result
     try {
-      result = reconcile(ctx)
+      result = reconcile(ctx, { memory, owner, sessions: only === null ? undefined : [...only] })
     } catch (error) {
       reportOnce('crash', 'warn', 'subagent allowlist: reconciliation failed: ' + describe(error))
       return
     }
-    if (result.outcome === 'absent' || result.outcome === 'released') {
-      reportOnce(result.outcome, 'info',
-        'subagent allowlist: the host holds no live policy projection, so no conversation was updated.')
+    if (result.outcome === 'absent') {
+      reportOnce('absent', 'info',
+        'subagent allowlist: the host registered no model-selection projection, so no conversation was updated.')
+      return
+    }
+    if (result.outcome === 'released') {
+      reportOnce('released', 'info',
+        'subagent allowlist: the model-selection projection is released, so no conversation was updated.')
       return
     }
     if (result.outcome === 'unsupported') {
@@ -75,11 +85,15 @@ export function apply(ctx) {
         'subagent allowlist: the host projection unit does not match the expected shape; keeping the host behavior.')
       return
     }
-    if (result.outcome === 'no-setting') return
+    if (result.outcome === 'no-setting') {
+      reportOnce('no-setting', 'info',
+        'subagent allowlist: found no model-selection setting to follow.')
+      return
+    }
     if (result.failed > 0) {
-      reportOnce('failed', 'warn',
-        'subagent allowlist: ' + result.failed + ' conversation(s) refused the policy record'
-        + (result.error === undefined ? '.' : ': ' + result.error))
+      const detail = result.error === undefined ? '' : ': ' + result.error
+      reportOnce('failed' + detail, 'warn',
+        'subagent allowlist: ' + result.failed + ' conversation(s) refused the policy record' + (detail === '' ? '.' : detail))
     }
     if (result.unreadable > 0) {
       reportOnce('unreadable', 'warn',
@@ -88,7 +102,7 @@ export function apply(ctx) {
     if (result.mismatched > 0) {
       reportOnce('mismatched', 'warn',
         'subagent allowlist: ' + result.mismatched + ' conversation(s) did not fold to the new policy;'
-        + ' the projection contract may have changed.')
+        + ' the projection contract may have changed, and they will not be written again.')
     }
     if (!announced && result.applied > 0) {
       announced = true
@@ -99,16 +113,26 @@ export function apply(ctx) {
 
   /**
    * 合并同一轮里的多次触发：一次保存只会对一次账。
+   * 带上会话时只对这条会话对账，否则全量扫一遍。
+   * @param {object} [session] 目标会话
    * @returns {void}
    */
-  const schedule = () => {
-    if (disposed || scheduled !== null) return
+  const schedule = (session) => {
+    if (disposed) return
+    if (session === undefined) targets = null
+    else if (targets !== null) targets.add(session)
+    if (scheduled !== null) return
     scheduled = setTimeout(run, 0)
     if (typeof scheduled.unref === 'function') scheduled.unref()
   }
 
   ctx.on('settings/document-updated', () => schedule())
-  ctx.on('agent/created', () => schedule())
+  ctx.on('agent/created', (payload) => {
+    const session = payload === null || payload === undefined || payload.agent === undefined
+      ? undefined
+      : payload.agent.session
+    schedule(session)
+  })
   ctx.effect(() => () => {
     disposed = true
     if (scheduled !== null) {
@@ -122,7 +146,7 @@ export function apply(ctx) {
     } catch {
       registry = undefined
     }
-    restoreFold(registry)
+    restoreFold(registry, owner)
   })
   schedule()
 }
