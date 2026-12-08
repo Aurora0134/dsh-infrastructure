@@ -13,7 +13,7 @@
  * while it is on re-applies the creation composition for the new base.
  */
 window.__ModuleLoader__.load({
-  id: '@aurora0/dsh-infrastructure',
+  id: '@aurora0/dsh-infrastructure-optimization',
   chunk: 'client.creator-overlay.js',
   factory(require) {
     const React = require('react')

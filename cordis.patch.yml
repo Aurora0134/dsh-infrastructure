@@ -17,15 +17,15 @@
 
 - insert:
     - id: dsh-infrastructure
-      name: '@aurora0/dsh-infrastructure'
+      name: '@aurora0/dsh-infrastructure-optimization'
 
     - id: dsh-infrastructure-confined-shell
-      name: '@aurora0/dsh-infrastructure/confined-shell'
+      name: '@aurora0/dsh-infrastructure-optimization/confined-shell'
       isolate:
         shell: dsh-infrastructure-confined
 
     - id: dsh-infrastructure-command-execution
-      name: '@aurora0/dsh-infrastructure/command-execution'
+      name: '@aurora0/dsh-infrastructure-optimization/command-execution'
 
 # On upgrades, the standalone plain-shell bundle may still contribute these
 # rows. Keep its executors out of the shared shell realm while this bundle owns it.

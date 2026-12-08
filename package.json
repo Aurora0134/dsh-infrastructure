@@ -1,17 +1,17 @@
 {
-  "name": "@aurora0/dsh-infrastructure",
+  "name": "@aurora0/dsh-infrastructure-optimization",
   "version": "0.1.0",
   "type": "module",
   "description": "Enable five enhancements for session and command workflows.",
   "license": "MIT",
   "icon": "./icon.svg",
-  "homepage": "https://github.com/Aurora0134/dsh-infrastructure#readme",
+  "homepage": "https://github.com/Aurora0134/dsh-infrastructure-optimization#readme",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/Aurora0134/dsh-infrastructure.git"
+    "url": "git+https://github.com/Aurora0134/dsh-infrastructure-optimization.git"
   },
   "bugs": {
-    "url": "https://github.com/Aurora0134/dsh-infrastructure/issues"
+    "url": "https://github.com/Aurora0134/dsh-infrastructure-optimization/issues"
   },
   "publishConfig": {
     "access": "public",

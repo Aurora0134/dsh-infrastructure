@@ -6,7 +6,7 @@ A DeepSeek Harness bundle with five independent enhancements for sessions and co
 
 ## Install
 
-In DeepSeek Harness 0.2.2-rc.5, open **Plugins → Add plugin → Install third-party plugin** and enter `@aurora0/dsh-infrastructure`. If you use one of the standalone predecessors, disable it before enabling this bundle to avoid duplicate hooks or tools. Use the bundle's detail page to change individual settings. All five are on by default.
+In DeepSeek Harness 0.2.2-rc.5, open **Plugins → Add plugin → Install third-party plugin** and enter `@aurora0/dsh-infrastructure-optimization`. If you have any standalone predecessor or the earlier merged bundle installed, disable each old bundle in **Plugins** before installing this one. Disable the entire bundle so its configuration is unloaded. Use the bundle's detail page to change individual settings. All five are on by default.
 
 | Setting | What changes |
 | --- | --- |

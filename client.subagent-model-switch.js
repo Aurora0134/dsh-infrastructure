@@ -3,13 +3,13 @@
  * 子代理通过 subagentModel.selectModel 写会话记录而不激活代理；
  * 主会话的模型座位、菜单选项和 /model 均由 DSH 原生注册提供。
  *
- * 本文件是合并客户端包（@aurora0/dsh-infrastructure）的按需分块：主入口经
+ * 本文件是合并客户端包（@aurora0/dsh-infrastructure-optimization）的按需分块：主入口经
  * require.async('./client.subagent-model-switch.js') 取出插件对象再挂载，因此
  * 注册落在合并包 id 上；目录缓存与外域订阅都随插件停用整层回收。
  */
 
 window.__ModuleLoader__.load({
-  id: '@aurora0/dsh-infrastructure',
+  id: '@aurora0/dsh-infrastructure-optimization',
   chunk: 'client.subagent-model-switch.js',
   factory(require) {
     const React = require('react')

@@ -1,9 +1,9 @@
 window.__ModuleLoader__.load({
-  id: '@aurora0/dsh-infrastructure',
+  id: '@aurora0/dsh-infrastructure-optimization',
   factory(require) {
     const React = require('react')
     const h = React.createElement
-    const packageName = '@aurora0/dsh-infrastructure'
+    const packageName = '@aurora0/dsh-infrastructure-optimization'
     const namespace = 'dshInfrastructure'
     const fields = [
       'creatorOverlay', 'subagentModelSwitching', 'directCommands',
