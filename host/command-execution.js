@@ -31,7 +31,8 @@ export async function apply(ctx, config) {
   let tail = Promise.resolve()
 
   const current = () => {
-    if (closed || active?.revision !== revision || active.direct !== options.isEnabled()) return undefined
+    if (closed || active?.revision !== revision) return undefined
+    if (!active.fallback && active.direct !== options.isEnabled()) return undefined
     return active
   }
   const sameCall = (exec) => {
@@ -107,7 +108,22 @@ export async function apply(ctx, config) {
       } catch (error) {
         active = undefined
         await candidate.selected.fiber?.dispose()
-        throw error
+        if (closed || requested !== revision || !direct) throw error
+        const fallback = switchShell(false, requested)
+        fallback.selected.fallback = true
+        try {
+          await fallback.start()
+          if (closed || requested !== revision) {
+            await fallback.selected.fiber?.dispose()
+            return
+          }
+          active = fallback.selected
+          ctx.logger.warn('Direct shell activation failed; using the confined shell until the next mode change.')
+        } catch (fallbackError) {
+          active = undefined
+          await fallback.selected.fiber?.dispose()
+          throw new AggregateError([error, fallbackError], 'Direct and confined shell activation both failed')
+        }
       }
     }).catch(error => ctx.logger.error(error))
   }
