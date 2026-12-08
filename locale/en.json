@@ -1,6 +1,6 @@
 {
   "meta": {
-    "title": "DSH infrastructure tools",
-    "description": "Enable five enhancements for session and command workflows."
+    "title": "dsh-infrastructure-optimization",
+    "description": "Provides Creator mode controls, subagent model switching, direct command execution, idle compaction model selection, team member removal, session rollback, and live subagent model choices."
   }
 }

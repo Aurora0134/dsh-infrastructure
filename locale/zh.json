@@ -1,6 +1,6 @@
 {
   "meta": {
-    "title": "DSH 基础工具集",
-    "description": "按需启用五项会话与命令操作增强。"
+    "title": "dsh-infrastructure-optimization",
+    "description": "提供创造模式叠加、子代理模型切换、命令直连执行、空闲压缩模型选择、移除团队成员、会话回退及子代理可选模型即时生效。"
   }
 }

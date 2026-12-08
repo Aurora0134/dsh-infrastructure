@@ -2,24 +2,34 @@
 
 [简体中文](README.zh.md)
 
-A DeepSeek Harness bundle with five independent enhancements for sessions and command execution.
+A DeepSeek Harness bundle that brings together focused enhancements for sessions, subagents, teams, and command execution.
 
 ## Install
 
-In DeepSeek Harness 0.2.2-rc.5, open **Plugins → Add plugin → Install third-party plugin** and enter `@aurora0/dsh-infrastructure-optimization`. If you have any standalone predecessor or the earlier merged bundle installed, disable each old bundle in **Plugins** before installing this one. Disable the entire bundle so its configuration is unloaded. Use the bundle's detail page to change individual settings. All five are on by default.
+In DeepSeek Harness 0.2.2-rc.5, open **Plugins → Add plugin → Install third-party plugin** and enter `@aurora0/dsh-infrastructure-optimization`. If you have a standalone release of any included enhancement, including session rollback or live subagent model choices, or an earlier merged bundle installed, disable the entire old bundle in **Plugins** before installing this bundle. The old configuration is unloaded only after the whole bundle is disabled. After installation, use this bundle’s details page to configure each setting.
+
+## Modules
 
 | Setting | What changes |
 | --- | --- |
-| Creator mode overlay | Adds a Creator toggle alongside the session mode control. Turning it off removes the overlay while keeping existing Creator sessions openable. |
-| Subagent model switching | Adds model selection to the composer of continuable subagents. A new selection applies to the next request; turning the feature off does not clear saved selections. |
-| Direct command execution | Runs `bash` and `pwsh` at your user privileges without the OS shell sandbox. Turning it off restores DSH's native command confinement and escalation controls. |
-| Use the selected model for idle compaction | Uses a pending model selection for an idle session's compaction. Compaction during a turn uses DSH's normal route. |
-| Remove team members | Lets the team lead remove an idle teammate. Turning the feature off stops new removals and retains previous removals. |
+| Creator mode overlay | Adds a Creator toggle beside the session mode control. Turning it off hides the toggle without preventing existing Creator sessions from opening. |
+| Subagent model switching | Adds model selection to continuable subagent composers; a new selection applies to the next request. |
+| Direct command execution | Runs `bash` and `pwsh` with your OS account's permissions, without OS shell confinement. |
+| Use the selected model for idle compaction | Uses a pending model selection when an idle session is compacted; compaction during a turn follows DSH's normal behavior. |
+| Remove team members | Lets the team lead remove an idle teammate. |
+| Session rollback | Rolls back to a selected user message, removes that message and later conversation, and restores supported file changes. |
+| Live subagent model choice | Applies saved subagent model-selection settings to open conversations immediately, without creating a new session. |
+
+## Use
+
+Open the bundle's settings to enable or disable each enhancement independently. The module descriptions above summarize the effect of enabling each setting.
+
+Session rollback is available for an eligible open session with no active turn. File changes made through supported DSH file operations can be restored; changes made through shell commands or external applications are outside its recovery scope. After a rollback, work continues in a new session and the original session remains archived.
 
 ## Command execution and approvals
 
-Direct commands can read or modify anything your OS account can access. The default policy asks for approval for all commands in read-only sessions and for recognized risky commands in workspace-write sessions. It does not prompt in full-access sessions. A rejected or unavailable approval blocks that command. Pattern checks cannot recognize every potentially harmful command. Turn off **Direct command execution** when you need OS-enforced confinement. File tools and `run_code` keep their own permission behavior.
+Direct commands can read or modify anything your OS account can access and do not use the OS shell sandbox. The default policy asks for approval for all commands in read-only sessions and for recognized risky commands in workspace-write sessions. It does not prompt in full-access sessions. A rejected or unavailable approval blocks that command. Pattern checks cannot recognize every potentially harmful command. Turn off **Direct command execution** when you need OS-enforced confinement. File tools and `run_code` keep their own permission behavior.
 
 ## License
 
-[MIT](LICENSE). The Git history includes the five standalone predecessors.
+[MIT](LICENSE).

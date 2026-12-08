@@ -7,22 +7,41 @@ window.__ModuleLoader__.load({
     const namespace = 'dshInfrastructure'
     const fields = [
       'creatorOverlay', 'subagentModelSwitching', 'directCommands',
-      'idleCompactionModel', 'teamMemberRemoval',
+      'idleCompactionModel', 'teamMemberRemoval', 'sessionRollback',
+      'subagentAllowlistLive',
     ]
     const dictionaries = {
       en: {
         creatorOverlay: 'Creator mode overlay',
+        'creatorOverlay.description': 'Adds a Creator toggle beside session mode; existing Creator sessions remain openable when off.',
         subagentModelSwitching: 'Subagent model switching',
+        'subagentModelSwitching.description': 'Adds model selection to continuable subagent composers; changes apply to the next request.',
         directCommands: 'Direct command execution',
+        'directCommands.description': 'Runs bash and pwsh with your account’s OS permissions, without OS shell confinement.',
         idleCompactionModel: 'Use the selected model for idle compaction',
+        'idleCompactionModel.description': 'Uses a pending model selection when an idle session is compacted.',
         teamMemberRemoval: 'Remove team members',
+        'teamMemberRemoval.description': 'Lets the team lead remove an idle teammate.',
+        sessionRollback: 'Session rollback',
+        'sessionRollback.description': 'Rolls back to a user message, removes later conversation, and restores supported file changes.',
+        subagentAllowlistLive: 'Live subagent model choice',
+        'subagentAllowlistLive.description': 'Applies saved subagent model choices to open conversations immediately.',
       },
       zh: {
         creatorOverlay: '创造模式叠加',
+        'creatorOverlay.description': '在会话模式旁切换创造模式；关闭后仍可打开已有创造模式会话。',
         subagentModelSwitching: '子代理模型切换',
+        'subagentModelSwitching.description': '在可续跑子代理会话的输入框中选择模型，新选择从下一次请求生效。',
         directCommands: '命令直连执行',
+        'directCommands.description': 'bash 和 pwsh 以当前账户权限执行，不使用系统命令沙箱。',
         idleCompactionModel: '空闲压缩使用新模型',
+        'idleCompactionModel.description': '空闲会话压缩时使用尚未应用的模型选择。',
         teamMemberRemoval: '移除团队成员',
+        'teamMemberRemoval.description': '队长可移除空闲团队成员。',
+        sessionRollback: '会话回退',
+        'sessionRollback.description': '回退到指定用户消息，移除之后的对话并还原可恢复的文件改动。',
+        subagentAllowlistLive: '子代理可选模型',
+        'subagentAllowlistLive.description': '保存模型选择设置后，已打开会话中的子代理可选模型随即更新。',
       },
     }
 
@@ -44,6 +63,22 @@ window.__ModuleLoader__.load({
       }
       .dsh-infrastructure-row + .dsh-infrastructure-row {
         border-top: 1px solid var(--dsw-alias-border-l1);
+      }
+      .dsh-infrastructure-copy {
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+        min-width: 0;
+      }
+      .dsh-infrastructure-label {
+        font-size: 14px;
+        line-height: 20px;
+        font-weight: 500;
+      }
+      .dsh-infrastructure-description {
+        font-size: 12px;
+        line-height: 18px;
+        color: var(--dsw-alias-label-secondary);
       }
       .dsh-infrastructure-switch {
         flex: 0 0 34px;
@@ -110,11 +145,15 @@ window.__ModuleLoader__.load({
           h('div', { className: 'dsh-infrastructure-options', 'aria-busy': saving }, fields.map((field) => {
             const enabled = snapshot.value?.[field] === true
             const labelId = id + '-' + field
+            const descriptionId = labelId + '-description'
             return h('div', { className: 'dsh-infrastructure-row', key: field },
-              h('span', { id: labelId }, t(field)),
+              h('div', { className: 'dsh-infrastructure-copy' },
+                h('span', { className: 'dsh-infrastructure-label', id: labelId }, t(field)),
+                h('span', { className: 'dsh-infrastructure-description', id: descriptionId }, t(field + '.description')),
+              ),
               h('button', {
                 className: 'dsh-infrastructure-switch', type: 'button', role: 'switch',
-                'aria-checked': enabled, 'aria-labelledby': labelId,
+                'aria-checked': enabled, 'aria-labelledby': labelId, 'aria-describedby': descriptionId,
                 disabled: saving || !snapshot.writable,
                 onClick: () => { void toggle(field, !enabled) },
               }, h('span', { className: 'dsh-infrastructure-knob', 'aria-hidden': true })),
@@ -187,6 +226,7 @@ window.__ModuleLoader__.load({
 
         followModule(ctx, form, 'creatorOverlay', () => require.async('./client.creator-overlay.js'))
         followModule(ctx, form, 'subagentModelSwitching', () => require.async('./client.subagent-model-switch.js'))
+        followModule(ctx, form, 'sessionRollback', () => require.async('./client.session-rollback.js'))
       },
     }
   },

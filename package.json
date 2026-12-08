@@ -1,8 +1,8 @@
 {
   "name": "@aurora0/dsh-infrastructure-optimization",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "type": "module",
-  "description": "Enable five enhancements for session and command workflows.",
+  "description": "Adds Creator mode controls, subagent model switching, direct command execution, idle compaction model selection, team member removal, session rollback, and live subagent model choices.",
   "license": "MIT",
   "icon": "./icon.svg",
   "homepage": "https://github.com/Aurora0134/dsh-infrastructure-optimization#readme",
