@@ -1,4 +1,5 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
+import { join } from 'node:path'
 import { loadInstalled } from './installed.js'
 import * as gate from '../modules/plain-shell/index.js'
 
@@ -8,6 +9,32 @@ export const inject = [
 
 const isShell = (exec) => exec.name === 'bash' || exec.name === 'pwsh'
 const blocked = 'Command execution settings changed. Retry the command with the current settings.'
+
+const approvalFields = ['gate', 'dangerousPatterns']
+
+/** Read overrides for the retired standalone row without activating it. */
+function approvalConfig(ctx, config) {
+  config ??= {}
+  const profile = ctx.get('profileContext')
+  const inheritedFields = approvalFields.filter(field => !Object.hasOwn(config, field))
+  if (!profile || !inheritedFields.length) return config
+
+  const { loadOptionalPatches, PROFILE_PATCH_FILENAME } = loadInstalled('@deepseek-ai/dsh-app-boot')
+  const { interpolate } = loadInstalled('@deepseek-ai/cordis-plugin-loader')
+  const profilePatches = loadOptionalPatches(gate.name, profile.patchPath) ?? []
+  const homePatches = loadOptionalPatches(gate.name, join(profile.home, PROFILE_PATCH_FILENAME)) ?? []
+  // Like a Loader row override, the last matching config replaces the full config.
+  const legacy = [...profilePatches, ...homePatches, ...profile.overlays].findLast(patch =>
+    patch.id === 'plain-shell-gate' && !patch.insert && (!patch.name || patch.name === gate.name)
+    && Object.hasOwn(patch, 'config'),
+  )?.config
+  if (legacy == null) return config
+  const resolved = { ...config }
+  for (const field of inheritedFields) {
+    if (Object.hasOwn(legacy, field)) resolved[field] = interpolate(ctx, legacy[field])
+  }
+  return resolved
+}
 
 /** Uses the installed shell implementations and invalidates old tool bindings on a mode change. */
 export async function apply(ctx, config) {
@@ -40,7 +67,7 @@ export async function apply(ctx, config) {
     return selected !== undefined && calls.get(exec) === selected
   }
 
-  gate.apply(ctx, config, () => current()?.direct === true)
+  gate.apply(ctx, approvalConfig(ctx, config), () => current()?.direct === true)
 
   // Record the generation before approval. Recheck it after approval and at
   // dispatch, including calls outside a model step (which have no toolSet).
