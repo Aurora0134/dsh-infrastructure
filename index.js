@@ -3,6 +3,8 @@ import * as creator from './modules/creator-overlay/index.js'
 import * as team from './modules/team-slot-reclaim/index.js'
 import * as subagent from './modules/subagent-model-switch/index.js'
 import * as compaction from './modules/idle-model-switch/index.js'
+import * as rollback from './modules/session-rollback/index.js'
+import * as allowlist from './modules/subagent-allowlist-live/index.js'
 
 const Schema = loadInstalled('@deepseek-ai/schemastery')
 const enabledByDefault = () => Schema.boolean().default(true).volatile()
@@ -14,6 +16,8 @@ export const Config = Schema.object({
   directCommands: enabledByDefault(),
   idleCompactionModel: enabledByDefault(),
   teamMemberRemoval: enabledByDefault(),
+  sessionRollback: enabledByDefault(),
+  subagentAllowlistLive: enabledByDefault(),
 })
 
 /** Keep a feature fiber for as long as its own field is enabled. */
@@ -90,5 +94,7 @@ export function apply(ctx, config) {
   ctx.plugin(team, options('teamMemberRemoval'))
   mountWhileEnabled(ctx, subagent, options('subagentModelSwitching'))
   mountWhileEnabled(ctx, compaction, options('idleCompactionModel'))
+  mountWhileEnabled(ctx, rollback, options('sessionRollback'))
+  mountWhileEnabled(ctx, allowlist, options('subagentAllowlistLive'))
   ctx.provide('dshInfrastructureShellOptions', options('directCommands'))
 }
