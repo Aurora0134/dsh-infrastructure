@@ -1,8 +1,8 @@
 /**
  * 白名单的规范化、目标值推导与比较。
  *
- * 本模块不碰宿主内部结构：它只回答「这个会话现在应该允许哪些
- * provider/model」，以及「会话日志里最后记录的是哪一份」。
+ * 本模块不碰宿主内部结构：它只回答「这个会话现在应该允许哪些 provider/model」，
+ * 以及「这个折叠值是否已经等于目标」。
  *
  * @module dsh-subagent-allowlist-live/host/policy
  */
@@ -14,11 +14,11 @@ export const POLICY_EVENT = 'subagent/model-selection-policy'
 export const POLICY_KEY = 'subagentModelSelectionPolicy'
 
 /**
- * 表示「一条都不允许」的哨兵路由。
+ * 表示「收回授权」的哨兵路由。
  *
- * 投影的事件载荷要求至少一条路由：空数组会让没有安装本插件的进程在折叠
- * 同一条日志时报错，因此关闭模型选择时改写一条不可能被任何适配器命中的
- * 路由，而不是空表。
+ * 投影的事件载荷要求至少一条路由：空数组会让没有安装本插件的进程在折叠同一条
+ * 日志时报错，因此关闭模型选择时写一条不可能被任何适配器命中的路由。本插件在
+ * 折叠时把它解释成「没有授权记录」，与宿主关闭该功能时的语义一致。
  */
 export const DENIED_ROUTE = Object.freeze({ provider: 'none', model: 'none' })
 
@@ -45,15 +45,36 @@ export function normalizeRoutes(input) {
 }
 
 /**
+ * 这组路由是否就是「收回授权」的哨兵。
+ * @param {{provider: string, model: string}[]} routes 路由表
+ * @returns {boolean} 是否为哨兵
+ */
+export function isDenied(routes) {
+  return Array.isArray(routes)
+    && routes.length === 1
+    && routes[0].provider === DENIED_ROUTE.provider
+    && routes[0].model === DENIED_ROUTE.model
+}
+
+/**
  * 由宿主当前设置推导本会话应当记录的授权路由。
  * @param {{enabled?: unknown, allowedModels?: unknown} | undefined} config 设置来源
- * @returns {{provider: string, model: string}[] | undefined} 目标路由；undefined 表示本插件不介入
+ * @returns {{provider: string, model: string}[] | undefined} 要写入日志的路由；undefined 表示本插件不介入
  */
 export function desiredRoutes(config) {
   if (config === undefined) return undefined
   const routes = normalizeRoutes(config.allowedModels)
   if (config.enabled !== true || routes.length === 0) return [{ ...DENIED_ROUTE }]
   return routes
+}
+
+/**
+ * 同一个目标在折叠之后应当呈现的值：收回授权折叠成「没有记录」。
+ * @param {{provider: string, model: string}[]} desired 要写入日志的路由
+ * @returns {{provider: string, model: string}[] | null} 折叠目标
+ */
+export function expectedFold(desired) {
+  return isDenied(desired) ? null : desired
 }
 
 /**
@@ -71,17 +92,12 @@ export function sameRoutes(left, right) {
 }
 
 /**
- * 读出会话日志里最后一条授权记录。
- * @param {object} session 活动会话
- * @returns {{provider: string, model: string}[] | undefined} 最后记录的路由；没有记录时 undefined
+ * 折叠值是否已经是目标值。
+ * @param {{provider: string, model: string}[] | null} folded 当前折叠值
+ * @param {{provider: string, model: string}[] | null} expected 目标折叠值
+ * @returns {boolean} 是否已经到位
  */
-export function lastRecordedRoutes(session) {
-  const first = Number(session.firstLiveSeq ?? 0)
-  const end = Number(session.seq) - 1
-  for (let seq = end; seq >= first; seq--) {
-    const event = session.eventAt(seq)
-    if (event === undefined) break
-    if (event.type === POLICY_EVENT) return normalizeRoutes(event.data === undefined ? undefined : event.data.allowedModels)
-  }
-  return undefined
+export function samePolicy(folded, expected) {
+  if (expected === null) return folded === null
+  return sameRoutes(folded, expected)
 }

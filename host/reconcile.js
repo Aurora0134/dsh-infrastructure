@@ -1,77 +1,77 @@
 /**
- * 一次对账：把宿主当前的白名单设置推到每一个活动会话。
+ * 把宿主当前的白名单设置对到每一个活动会话上。
  *
- * 幂等：会话日志里最后一条授权记录已经等于目标值时不再追加，因此重复触发
- * （新建会话、设置保存、插件重载后的补扫）都不会堆积事件。
+ * 判定只看宿主投影为本会话折叠出的路由表：它既是 subagent 工具每次委派时的判定
+ * 依据，也与恢复、重放的结果一致。折叠值已经是目标值时一个字节都不写。
  *
  * @module dsh-subagent-allowlist-live/host/reconcile
  */
 
-import { POLICY_EVENT, desiredRoutes, lastRecordedRoutes, sameRoutes } from './policy.js'
+import { POLICY_EVENT, desiredRoutes, expectedFold, samePolicy } from './policy.js'
 import { foldedRoutes, policyRegistration, takeOverFold } from './projection.js'
 import { liveConfig } from './settings.js'
 
 /**
- * 取宿主服务，缺失时返回 undefined。
+ * 取一个可选服务。
  * @param {object} ctx 插件上下文
  * @param {string} name 服务名
  * @returns {object | undefined} 服务实例
  */
 function service(ctx, name) {
   if (ctx === null || typeof ctx !== 'object' || typeof ctx.get !== 'function') return undefined
-  try {
-    return ctx.get(name) ?? undefined
-  } catch {
-    return undefined
-  }
+  return ctx.get(name) ?? undefined
 }
 
 /**
- * 列出全部活动会话。
- * @param {object} ctx 插件上下文
- * @returns {object[]} 活动会话
+ * 一次对账的结算。
+ * @param {string} outcome 接管结果
+ * @returns {object} 结算记录
  */
-function liveSessions(ctx) {
-  const sessions = service(ctx, 'sessions')
-  if (sessions === undefined || typeof sessions.list !== 'function') return []
-  const list = sessions.list()
-  return Array.isArray(list) ? list : []
+function empty(outcome) {
+  return { outcome, applied: 0, failed: 0, mismatched: 0, unreadable: 0 }
 }
 
 /**
- * 跑一次对账。
+ * 把所有活动会话补到当前设置。
  * @param {object} ctx 插件上下文
- * @returns {{outcome: string, applied: number, failed: number, mismatched: number, error?: string}} 本次结果
+ * @returns {{outcome: string, applied: number, failed: number, mismatched: number, unreadable: number, error?: string}} 结算记录
  */
 export function reconcile(ctx) {
   const registry = service(ctx, 'sessionProjections')
   const outcome = takeOverFold(registry)
-  if (outcome === 'absent') return { outcome, applied: 0, failed: 0, mismatched: 0 }
-  if (outcome === 'unsupported') return { outcome, applied: 0, failed: 0, mismatched: 0 }
+  if (outcome !== 'patched' && outcome !== 'already') return empty(outcome)
 
   const config = liveConfig(ctx)
-  const desired = config === undefined ? undefined : desiredRoutes(config)
-  if (desired === undefined) return { outcome: 'no-setting', applied: 0, failed: 0, mismatched: 0 }
+  if (config === undefined) return empty('no-setting')
+  const desired = desiredRoutes(config)
+  if (desired === undefined) return empty('no-setting')
+  const expected = expectedFold(desired)
 
   const registration = policyRegistration(registry)
-  let applied = 0
-  let failed = 0
-  let mismatched = 0
-  let firstError
+  const sessions = service(ctx, 'sessions')
+  const list = sessions !== null && typeof sessions === 'object' && typeof sessions.list === 'function'
+    ? sessions.list()
+    : []
 
-  for (const session of liveSessions(ctx)) {
-    try {
-      const recorded = lastRecordedRoutes(session)
-      if (sameRoutes(recorded, desired)) continue
-      session.append(POLICY_EVENT, { allowedModels: desired.map((route) => ({ ...route })) })
-      applied += 1
-      const folded = foldedRoutes(registration, session)
-      if (!sameRoutes(folded, desired)) mismatched += 1
-    } catch (error) {
-      failed += 1
-      firstError = firstError ?? (error instanceof Error ? error.message : String(error))
+  const result = empty(outcome)
+  for (const session of Array.isArray(list) ? list : []) {
+    if (session === null || typeof session !== 'object') continue
+    const folded = foldedRoutes(registry, registration, session)
+    if (folded === undefined) {
+      // 读不到折叠值就不动这个会话：写入既无法确认是否必要，也无法确认是否生效。
+      result.unreadable += 1
+      continue
     }
+    if (samePolicy(folded, expected)) continue
+    try {
+      session.append(POLICY_EVENT, { allowedModels: desired.map((route) => ({ ...route })) })
+    } catch (error) {
+      result.failed += 1
+      result.error ??= error instanceof Error ? error.message : String(error)
+      continue
+    }
+    result.applied += 1
+    if (!samePolicy(foldedRoutes(registry, registration, session), expected)) result.mismatched += 1
   }
-
-  return { outcome, applied, failed, mismatched, ...(firstError === undefined ? {} : { error: firstError }) }
+  return result
 }

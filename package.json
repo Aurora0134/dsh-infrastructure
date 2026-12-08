@@ -5,6 +5,17 @@
   "type": "module",
   "description": "Applies subagent model allowlist edits to conversations that are already open.",
   "license": "MIT",
+  "author": "Aurora0134",
+  "keywords": [
+    "dsh",
+    "dsh-plugin",
+    "cordis",
+    "subagent",
+    "allowlist"
+  ],
+  "engines": {
+    "dsh": ">=0.2.2-rc.5 <0.2.3"
+  },
   "exports": {
     ".": "./index.js",
     "./locale/*.json": "./locale/*.json",
