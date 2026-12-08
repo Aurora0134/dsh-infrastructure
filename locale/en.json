@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Live subagent allowlist",
+    "description": "Applies subagent model allowlist edits to conversations that are already open, instead of only to new ones.",
+    "detail": "docs/DETAIL.en.md"
+  }
+}

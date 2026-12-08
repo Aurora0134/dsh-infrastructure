@@ -1,0 +1,28 @@
+{
+  "name": "dsh-subagent-allowlist-live",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Applies subagent model allowlist edits to conversations that are already open.",
+  "license": "MIT",
+  "exports": {
+    ".": "./index.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "index.js",
+    "host",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "docs",
+    "icon.svg",
+    "README.md",
+    "LICENSE"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  }
+}

@@ -1,0 +1,4 @@
+# Rows this bundle inserts. A row name must be this package's exact name.
+- insert:
+    - id: subagent-allowlist-live
+      name: dsh-subagent-allowlist-live
