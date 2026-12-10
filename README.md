@@ -6,7 +6,12 @@ While the wait lasts, a status line above the composer says the task will contin
 
 ## What it owns
 
-Only failures that no HTTP answer produced: the request never reached the provider, or it timed out. Every other failure — authentication, quota, rate limit, content policy, a server that answered with an error — is handed back to the retry policy untouched.
+Two shapes of failure:
+
+- **No answer** — the request never reached the provider, or it timed out.
+- **Gateway** — a proxy or aggregator in front of the provider answered 502, 503 or 504, which means no working upstream saw the request. This is the shape most shared provider setups report an upstream outage as.
+
+Every other failure — authentication, quota, rate limit, content policy, plain 4xx and 5xx — is handed back to the retry policy untouched.
 
 Before waiting, the plugin checks whether the provider answers at all. If it does, the failure is the endpoint's, not the network's, and the retry policy keeps it. The check goes through the same `fetch` the model requests use, so it takes their route: system proxy, VPN, and all.
 
@@ -19,7 +24,7 @@ Before waiting, the plugin checks whether the provider answers at all. If it doe
 
 The window is measured on the wall clock, so a sleeping device does not spend it. Checking backs off from one second to thirty. Waiting costs no retry attempt and no retry budget: when the network returns, the request is retried as if it had just been sent.
 
-Without a probe URL the plugin can only tell "no network at all" from "has a network", so it waits only in the first case.
+Without a probe URL the plugin waits by retrying: the next attempt is the only check it has, spaced by the same backoff. Each attempt is a real model request, so a long wait costs requests — configure a probe URL to make the check cheap.
 
 ## What it does not do
 

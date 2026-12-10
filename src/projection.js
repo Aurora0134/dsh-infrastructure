@@ -49,8 +49,9 @@ export function createProjectionUnit(zod) {
           ...(typeof data.reason === 'string' ? { reason: data.reason } : {}),
         }
       }
-      // A settled wait, or a turn that ended under it, leaves nothing to show.
-      if (event.type === SETTLED_RECORD || event.type === 'turn/end') return null
+      // A settled wait, an answer, or a step that ended leaves nothing to show.
+      if (event.type === SETTLED_RECORD) return null
+      if (event.type === 'turn/end' || event.type === 'step/end' || event.type === 'assistant/message') return null
       return state
     },
     wire: {

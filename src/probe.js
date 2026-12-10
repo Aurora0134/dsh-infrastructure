@@ -45,7 +45,7 @@ export function networkEndpoint(baseUrl) {
  * takes their route (system proxy, PAC, VPN). Any HTTP answer means online.
  * @param {{ origin: string, host: string, port: number }} endpoint
  * @param {{ timeoutMs?: number, signal?: AbortSignal, fetchImpl?: typeof fetch }} [options]
- * @returns {Promise<{ verdict: 'online' | 'offline', reason?: string }>}
+ * @returns {Promise<{ verdict: 'online' | 'offline', status?: number, reason?: string }>}
  */
 export async function probeEndpoint(endpoint, options = {}) {
   const { timeoutMs = 15_000, signal, fetchImpl } = options
@@ -64,8 +64,9 @@ export async function probeEndpoint(endpoint, options = {}) {
   timer.unref?.()
 
   try {
-    await fetchFn(endpoint.origin, { method: 'HEAD', redirect: 'manual', signal: controller.signal })
-    return { verdict: 'online' }
+    const response = await fetchFn(endpoint.origin, { method: 'HEAD', redirect: 'manual', signal: controller.signal })
+    // The status says whether the endpoint is merely up or actually healthy.
+    return { verdict: 'online', status: response.status }
   } catch (error) {
     if (signal?.aborted) return { verdict: 'online' }
     if (await endpointAnswered(error, endpoint)) return { verdict: 'online' }

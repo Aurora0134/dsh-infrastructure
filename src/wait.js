@@ -3,18 +3,23 @@
  *
  * The window is measured on the wall clock, so a system sleep does not spend
  * it. Offline and congested verdicts keep separate timelines; only a system
- * wake resets them, while the network coming back cuts the current sleep short
- * and re-probes at once.
+ * wake resets them, while the network coming back cuts the current pause short.
+ *
+ * Two waits share that window:
+ * - `waitForNetwork` polls a probe until the endpoint is healthy again, which
+ *   costs no model request;
+ * - `pauseOnce` sleeps one backoff step and lets the caller retry, which is the
+ *   only signal available when no probe URL is configured.
  */
 
 const ONLINE_EDGE_TICK_MS = 1_000
 
-/** A sleep that lands this much later than scheduled marks a system wake. */
+/** A pause that lands this much later than scheduled marks a system wake. */
 const SYSTEM_WAKE_GAP_MS = 30_000
 
 /**
  * @param {{ now?: () => number }} [options]
- * @returns {{ start: (verdict: string, at: number) => void, reset: () => void, expired: (verdict: string, at: number, limits: { maxOfflineWaitMs: number, maxCongestedWaitMs: number }) => boolean }}
+ * @returns {{ start: (verdict: string, at?: number) => void, reset: () => void, expired: (verdict: string, at: number, limits: { maxOfflineWaitMs: number, maxCongestedWaitMs: number }) => boolean }}
  */
 export function createWaitWindow(options = {}) {
   const now = options.now ?? Date.now
@@ -36,12 +41,45 @@ export function createWaitWindow(options = {}) {
 }
 
 /**
- * Poll until the endpoint answers, the window expires or the turn stops.
+ * One window per turn step, because a pause-and-retry cycle re-enters the same
+ * step: without a shared window each retry would start the wait over.
+ * @param {{ now?: () => number }} [options]
+ */
+export function createWindowStore(options = {}) {
+  const now = options.now ?? Date.now
+  const windows = new Map()
+  return {
+    /** @param {string} key - one turn step */
+    for(key) {
+      let entry = windows.get(key)
+      if (entry === undefined) {
+        entry = { ...createWaitWindow({ now }), touched: now(), announced: false, polls: 0 }
+        windows.set(key, entry)
+      }
+      entry.touched = now()
+      return entry
+    },
+    /** @param {number} maxIdleMs - drop windows nobody came back to */
+    sweep(maxIdleMs) {
+      const cutoff = now() - maxIdleMs
+      for (const [key, entry] of windows) {
+        if (entry.touched < cutoff) windows.delete(key)
+      }
+    },
+    size() {
+      return windows.size
+    },
+  }
+}
+
+/**
+ * Poll until the endpoint is healthy, the window expires or the turn stops.
  * @param {{
  *   initial: 'offline' | 'congested',
  *   probe: () => Promise<'online' | 'offline' | 'congested'>,
  *   signal?: AbortSignal,
  *   hasNetwork?: () => boolean,
+ *   window: { start: (verdict: string, at?: number) => void, reset: () => void, expired: (verdict: string, at: number, limits: { maxOfflineWaitMs: number, maxCongestedWaitMs: number }) => boolean },
  *   limits: { maxOfflineWaitMs: number, maxCongestedWaitMs: number },
  *   pollBaseMs: number,
  *   pollMaxMs: number,
@@ -53,7 +91,7 @@ export function createWaitWindow(options = {}) {
  */
 export async function waitForNetwork(input) {
   const now = input.now ?? Date.now
-  const window = createWaitWindow({ now })
+  const window = input.window
   const limits = input.limits
   window.start(input.initial, now())
   let polls = 0
@@ -90,7 +128,7 @@ export async function waitForNetwork(input) {
     const startedAt = now()
     input.onWaiting?.({ verdict, delayMs, nextProbeAtMs: startedAt + delayMs, polls })
 
-    const slept = await sleepUntilEvent(delayMs, input.signal, input.hasNetwork)
+    const slept = await pauseOnce(delayMs, input.signal, input.hasNetwork)
     if (input.signal?.aborted) {
       input.onResolved?.('aborted')
       return { resumed: false, reason: 'aborted' }
@@ -112,7 +150,7 @@ export async function waitForNetwork(input) {
  * @param {(() => boolean) | undefined} hasNetwork
  * @returns {Promise<{ woke: boolean, drift: boolean }>}
  */
-function sleepUntilEvent(delayMs, signal, hasNetwork) {
+export function pauseOnce(delayMs, signal, hasNetwork) {
   return new Promise((resolve) => {
     if (signal?.aborted) {
       resolve({ woke: false, drift: false })

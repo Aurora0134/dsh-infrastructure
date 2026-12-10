@@ -1,15 +1,18 @@
 /**
  * Host half of the dsh-network-recovery bundle.
  *
- * A model request that fails because the device lost its network is kept
+ * A model request that fails because no working provider answered is kept
  * waiting inside the agent loop's request recovery instead of ending the turn.
  * The wait is bounded, the network coming back retries the same step at once,
- * and a failure the endpoint itself answered is left to the retry policy.
+ * and a failure the provider itself explained is left to the retry policy.
+ *
+ * The wait never depends on configuration: without a probe URL the retry
+ * itself is the check, spaced by the same backoff.
  */
 import { tryLoadInstalled } from './src/installed.js'
-import { isNetworkFailure } from './src/classify.js'
+import { classifyFailure } from './src/classify.js'
 import { hasRoutableInterface, networkEndpoint, probeEndpoint } from './src/probe.js'
-import { waitForNetwork } from './src/wait.js'
+import { createWindowStore, pauseOnce, waitForNetwork } from './src/wait.js'
 import { createProjectionUnit } from './src/projection.js'
 
 const Schema = tryLoadInstalled('@deepseek-ai/schemastery')
@@ -17,6 +20,9 @@ const sessionApi = tryLoadInstalled('@deepseek-ai/dsh-session')
 const zod = tryLoadInstalled('zod')
 
 export const name = 'dsh-network-recovery'
+
+const WAITING_RECORD = 'plugin:network-recovery/waiting'
+const SETTLED_RECORD = 'plugin:network-recovery/settled'
 
 const DEFAULTS = {
   probeTimeoutMs: 15_000,
@@ -69,85 +75,102 @@ function appendRecord(agent, type, data) {
 }
 
 /**
- * @param {any} probe - endpoint probe, or undefined when no URL is configured
- * @returns {Promise<'online' | 'offline' | 'congested'>}
- */
-async function classify(probe) {
-  if (probe === undefined) return hasRoutableInterface() ? 'online' : 'offline'
-  const { verdict } = await probe()
-  if (verdict === 'online') return 'online'
-  // The device holds a routable interface yet the endpoint does not answer:
-  // the route is congested rather than absent, so the wait stays short.
-  return hasRoutableInterface() ? 'congested' : 'offline'
-}
-
-/**
  * @param {any} ctx - plugin context
  * @param {ReturnType<typeof resolveSettings>} settings
  * @param {any} payload - the `agent/request-error` payload
  * @param {() => Promise<any>} next - the downstream recovery chain
  * @param {AbortSignal} lifetime - aborted when the plugin unloads
+ * @param {ReturnType<typeof createWindowStore>} windows - per-step wait windows
  */
-async function recover(ctx, settings, payload, next, lifetime) {
+async function recover(ctx, settings, payload, next, lifetime, windows) {
   const failure = payload?.failure
-  if (!settings.enabled || !isNetworkFailure(failure)) return next()
+  const failureClass = settings.enabled ? classifyFailure(failure) : undefined
+  if (failureClass === undefined) return next()
 
   const signal = payload.signal ? AbortSignal.any([payload.signal, lifetime]) : lifetime
   const endpoint = settings.probeUrls[payload.provider] ?? settings.probeUrls.default
   const target = typeof endpoint === 'string' ? networkEndpoint(endpoint) : undefined
-  const probe = target === undefined
-    ? undefined
-    : () => probeEndpoint(target, { timeoutMs: settings.probeTimeoutMs, signal })
-
-  const first = await classify(probe)
-  if (signal.aborted) return undefined
-  if (first === 'online') return next()
-
+  const limits = { maxOfflineWaitMs: settings.maxOfflineWaitMs, maxCongestedWaitMs: settings.maxCongestedWaitMs }
   const agent = payload.agent
+  const window = windows.for(`${agent?.id ?? 'unbound'}:${payload.turn}:${payload.step}`)
+  const verdict = hasRoutableInterface() ? 'congested' : 'offline'
+  window.start(verdict, Date.now())
+
   const detail = {
     provider: payload.provider,
     turn: payload.turn,
     step: payload.step,
     code: failure?.code,
-    verdict: first,
+    verdict,
   }
-  const startedAt = Date.now()
-  let announced = false
-  const result = await waitForNetwork({
-    initial: first,
-    probe: () => classify(probe),
-    signal,
-    hasNetwork: () => hasRoutableInterface(),
-    limits: { maxOfflineWaitMs: settings.maxOfflineWaitMs, maxCongestedWaitMs: settings.maxCongestedWaitMs },
-    pollBaseMs: settings.pollBaseMs,
-    pollMaxMs: settings.pollMaxMs,
-    onWaiting: (state) => {
-      ctx.logger.debug('network-recovery: waiting for the network (%o)', state)
-      // One record per wait: the client flips to the reconnecting copy at
-      // `probeAt` on its own clock, so later probes need no record.
-      if (announced) return
-      announced = true
-      appendRecord(agent, 'plugin:network-recovery/waiting', {
-        ...detail,
-        at: startedAt,
-        probeAt: state.nextProbeAtMs,
-        reason: typeof failure?.message === 'string' ? failure.message : undefined,
-      })
-    },
-  })
+  const settle = (reason, resumed) => appendRecord(agent, SETTLED_RECORD, { ...detail, reason, resumed })
+  // One record per step: the client keeps the line up across retry cycles and
+  // the projection clears it on the first answer of the step.
+  const announce = (state) => {
+    if (window.announced) return
+    window.announced = true
+    appendRecord(agent, WAITING_RECORD, {
+      ...detail,
+      at: Date.now(),
+      ...(state?.nextProbeAtMs === undefined ? {} : { probeAt: state.nextProbeAtMs }),
+      ...(typeof failure?.message === 'string' ? { reason: failure.message } : {}),
+    })
+  }
 
-  const waitedMs = Date.now() - startedAt
-  appendRecord(agent, 'plugin:network-recovery/settled', {
-    ...detail,
-    resumed: result.resumed,
-    reason: result.reason,
-    waitedMs,
-  })
-  ctx.logger.info('network-recovery: %s after %d ms for provider "%s"',
-    result.resumed ? 'retrying' : `gave up (${result.reason})`, waitedMs, payload.provider)
+  if (window.expired(verdict, Date.now(), limits)) {
+    settle('expired', false)
+    return next()
+  }
 
-  if (signal.aborted) return undefined
-  return result.resumed ? { kind: 'retry' } : next()
+  if (target !== undefined) {
+    const result = await waitForNetwork({
+      initial: verdict,
+      window,
+      probe: async () => {
+        const answer = await probeEndpoint(target, { timeoutMs: settings.probeTimeoutMs, signal })
+        if (answer.verdict === 'offline') return hasRoutableInterface() ? 'congested' : 'offline'
+        // A gateway that still answers 5xx has not recovered, however reachable it is.
+        if (failureClass === 'gateway') {
+          return typeof answer.status === 'number' && answer.status < 500 ? 'online' : 'congested'
+        }
+        return 'online'
+      },
+      signal,
+      hasNetwork: () => hasRoutableInterface(),
+      limits,
+      pollBaseMs: settings.pollBaseMs,
+      pollMaxMs: settings.pollMaxMs,
+      onWaiting: announce,
+    })
+    if (signal.aborted) {
+      settle('aborted', false)
+      return undefined
+    }
+    if (!result.resumed) {
+      settle(result.reason, false)
+      ctx.logger.info('network-recovery: gave up (%s) for provider "%s"', result.reason, payload.provider)
+      return next()
+    }
+    ctx.logger.info('network-recovery: retrying provider "%s" after %s', payload.provider, failureClass)
+    return { kind: 'retry' }
+  }
+
+  // No probe URL: the retry itself checks the provider, spaced by the backoff.
+  window.polls += 1
+  const delayMs = Math.min(settings.pollMaxMs, settings.pollBaseMs * 2 ** (window.polls - 1))
+  announce({ nextProbeAtMs: Date.now() + delayMs, polls: window.polls })
+  const slept = await pauseOnce(delayMs, signal, () => hasRoutableInterface())
+  if (signal.aborted) {
+    settle('aborted', false)
+    return undefined
+  }
+  if (slept.woke) window.polls = 0
+  if (slept.drift) {
+    window.reset()
+    window.polls = 0
+  }
+  ctx.logger.info('network-recovery: retrying provider "%s" after %d ms (%s)', payload.provider, delayMs, failureClass)
+  return { kind: 'retry' }
 }
 
 /**
@@ -158,11 +181,14 @@ export function apply(ctx, config = {}) {
   const settings = resolveSettings(config)
   const lifetime = new AbortController()
   const active = new Set()
+  const windows = createWindowStore()
+  const idleLimitMs = Math.max(settings.maxOfflineWaitMs, settings.maxCongestedWaitMs) + 60 * 60 * 1_000
 
   // Prepended: an outage must be seen before the retry policy spends its
   // bounded attempts on a device that has no network to spend them on.
   ctx.on('agent/request-error', (payload, next) => {
-    const task = recover(ctx, settings, payload, next, lifetime.signal)
+    windows.sweep(idleLimitMs)
+    const task = recover(ctx, settings, payload, next, lifetime.signal, windows)
     active.add(task)
     task.finally(() => active.delete(task))
     return task
