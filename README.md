@@ -1,8 +1,29 @@
 # dsh-network-recovery
 
-Keeps a model request waiting through a network outage, then retries the same step as soon as the network returns. The turn stays open: no new message, no new turn, no lost tool results.
+A model request that fails because the device lost its network is kept waiting inside the agent loop instead of ending the turn. The network coming back retries the same step at once: no new message, no new turn, no lost tool results.
 
-Status: project skeleton. The plugin row installs but has no behaviour yet.
+While the wait lasts, a status line above the composer says the task will continue on its own.
+
+## What it owns
+
+Only failures that no HTTP answer produced: the request never reached the provider, or it timed out. Every other failure — authentication, quota, rate limit, content policy, a server that answered with an error — is handed back to the retry policy untouched.
+
+Before waiting, the plugin checks whether the provider answers at all. If it does, the failure is the endpoint's, not the network's, and the retry policy keeps it. The check goes through the same `fetch` the model requests use, so it takes their route: system proxy, VPN, and all.
+
+## How long it waits
+
+| Verdict | Meaning | Limit |
+| --- | --- | --- |
+| Offline | The device has no routable interface | 6 hours |
+| Congested | The device is online, the endpoint does not answer | 15 minutes |
+
+The window is measured on the wall clock, so a sleeping device does not spend it. Checking backs off from one second to thirty. Waiting costs no retry attempt and no retry budget: when the network returns, the request is retried as if it had just been sent.
+
+Without a probe URL the plugin can only tell "no network at all" from "has a network", so it waits only in the first case.
+
+## What it does not do
+
+It does not revive a turn that already ended, and it does not resume a turn across a restart — DeepSeek Harness closes a dangling turn when the process comes back, and this plugin adds no path around that.
 
 ## Install
 
@@ -15,11 +36,20 @@ dsh plugin install /absolute/path/to/dsh-network-recovery
 | Key | Default | Meaning |
 | --- | --- | --- |
 | `enabled` | `true` | Master switch |
-| `probeUrls` | `{}` | Provider to probe URL; without it only device signals decide |
-| `probeTimeoutMs` | `15000` | One probe timeout |
+| `probeUrls` | `{}` | Provider id to probe URL; the key `default` applies to every provider |
+| `probeTimeoutMs` | `15000` | One check's timeout |
 | `maxOfflineWaitMs` | `21600000` | Longest single offline wait |
-| `maxCongestedWaitMs` | `900000` | Longest wait when only the runtime's own transport is congested |
-| `pollMaxMs` | `30000` | Probe backoff ceiling |
+| `maxCongestedWaitMs` | `900000` | Longest wait while only the route is congested |
+| `pollBaseMs` | `1000` | First backoff step between checks |
+| `pollMaxMs` | `30000` | Backoff ceiling |
+
+```yaml
+- id: network-recovery
+  name: dsh-network-recovery
+  config:
+    probeUrls:
+      default: https://api.deepseek.com
+```
 
 ## License
 

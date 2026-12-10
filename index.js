@@ -6,13 +6,15 @@
  * The wait is bounded, the network coming back retries the same step at once,
  * and a failure the endpoint itself answered is left to the retry policy.
  */
-import { loadInstalled } from './src/installed.js'
+import { tryLoadInstalled } from './src/installed.js'
 import { isNetworkFailure } from './src/classify.js'
 import { hasRoutableInterface, networkEndpoint, probeEndpoint } from './src/probe.js'
 import { waitForNetwork } from './src/wait.js'
+import { createProjectionUnit } from './src/projection.js'
 
-const Schema = loadInstalled('@deepseek-ai/schemastery')
-const sessionApi = loadInstalled('@deepseek-ai/dsh-session')
+const Schema = tryLoadInstalled('@deepseek-ai/schemastery')
+const sessionApi = tryLoadInstalled('@deepseek-ai/dsh-session')
+const zod = tryLoadInstalled('zod')
 
 export const name = 'dsh-network-recovery'
 
@@ -24,7 +26,8 @@ const DEFAULTS = {
   pollMaxMs: 30_000,
 }
 
-export const Config = Schema.object({
+/** Undefined outside the desktop installation, where no schema can be resolved. */
+export const Config = Schema === undefined ? undefined : Schema.object({
   enabled: Schema.boolean().default(true),
   probeUrls: Schema.dict(Schema.string()).default({}),
   probeTimeoutMs: Schema.number().default(DEFAULTS.probeTimeoutMs),
@@ -59,7 +62,7 @@ function resolveSettings(config) {
 function appendRecord(agent, type, data) {
   try {
     const session = agent?.session
-    if (session) sessionApi.appendPluginRecord(session, type, data)
+    if (session && sessionApi) sessionApi.appendPluginRecord(session, type, data)
   } catch {
     // Observability only: a rejected record must not change how the wait ends.
   }
@@ -108,9 +111,8 @@ async function recover(ctx, settings, payload, next, lifetime) {
     code: failure?.code,
     verdict: first,
   }
-  appendRecord(agent, 'plugin:network-recovery/waiting', { ...detail, at: Date.now() })
-
   const startedAt = Date.now()
+  let announced = false
   const result = await waitForNetwork({
     initial: first,
     probe: () => classify(probe),
@@ -121,12 +123,23 @@ async function recover(ctx, settings, payload, next, lifetime) {
     pollMaxMs: settings.pollMaxMs,
     onWaiting: (state) => {
       ctx.logger.debug('network-recovery: waiting for the network (%o)', state)
+      // One record per wait: the client flips to the reconnecting copy at
+      // `probeAt` on its own clock, so later probes need no record.
+      if (announced) return
+      announced = true
+      appendRecord(agent, 'plugin:network-recovery/waiting', {
+        ...detail,
+        at: startedAt,
+        probeAt: state.nextProbeAtMs,
+        reason: typeof failure?.message === 'string' ? failure.message : undefined,
+      })
     },
   })
 
   const waitedMs = Date.now() - startedAt
-  appendRecord(agent, result.resumed ? 'plugin:network-recovery/resolved' : 'plugin:network-recovery/exhausted', {
+  appendRecord(agent, 'plugin:network-recovery/settled', {
     ...detail,
+    resumed: result.resumed,
     reason: result.reason,
     waitedMs,
   })
@@ -154,6 +167,18 @@ export function apply(ctx, config = {}) {
     task.finally(() => active.delete(task))
     return task
   }, { prepend: true })
+
+  // The client half reads the wait through this projection; without a schema
+  // source it stays host-only and the notice simply never appears.
+  if (zod !== undefined && typeof ctx.inject === 'function') {
+    ctx.inject(['sessionProjections'], (scoped) => {
+      try {
+        scoped.sessionProjections.register(createProjectionUnit(zod))
+      } catch (error) {
+        ctx.logger.warn('network-recovery: the client projection could not be registered: %o', error)
+      }
+    })
+  }
 
   ctx.effect(() => async () => {
     lifetime.abort(new Error('dsh-network-recovery disposed'))

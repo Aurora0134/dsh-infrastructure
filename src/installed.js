@@ -24,3 +24,18 @@ export function loadInstalled(specifier) {
   }
   throw new Error(`Cannot resolve ${specifier} from the running DeepSeek Harness installation`)
 }
+
+/**
+ * Resolve a package when it is available and report absence instead of
+ * failing: the plugin still works outside the desktop installation, where a
+ * configuration schema and session records are unavailable.
+ * @param {string} specifier - package name
+ * @returns {any} the resolved module, or undefined
+ */
+export function tryLoadInstalled(specifier) {
+  try {
+    return loadInstalled(specifier)
+  } catch {
+    return undefined
+  }
+}
