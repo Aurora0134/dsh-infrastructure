@@ -151,6 +151,13 @@ async function recover(ctx, settings, payload, next, lifetime, windows) {
       ctx.logger.info('network-recovery: gave up (%s) for provider "%s"', result.reason, payload.provider)
       return next()
     }
+    // A gateway probe answers about the gateway, not about the model path, so
+    // an "healthy" answer alone must not turn into a tight retry loop.
+    if (failureClass === 'gateway' && window.lastAttemptAt !== undefined) {
+      const remaining = settings.pollBaseMs - (Date.now() - window.lastAttemptAt)
+      if (remaining > 0) await pauseOnce(remaining, signal, () => hasRoutableInterface())
+    }
+    window.lastAttemptAt = Date.now()
     ctx.logger.info('network-recovery: retrying provider "%s" after %s', payload.provider, failureClass)
     return { kind: 'retry' }
   }
@@ -169,6 +176,7 @@ async function recover(ctx, settings, payload, next, lifetime, windows) {
     window.reset()
     window.polls = 0
   }
+  window.lastAttemptAt = Date.now()
   ctx.logger.info('network-recovery: retrying provider "%s" after %d ms (%s)', payload.provider, delayMs, failureClass)
   return { kind: 'retry' }
 }

@@ -53,7 +53,7 @@ export function createWindowStore(options = {}) {
     for(key) {
       let entry = windows.get(key)
       if (entry === undefined) {
-        entry = { ...createWaitWindow({ now }), touched: now(), announced: false, polls: 0 }
+        entry = { ...createWaitWindow({ now }), touched: now(), announced: false, polls: 0, lastAttemptAt: undefined }
         windows.set(key, entry)
       }
       entry.touched = now()
