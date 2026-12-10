@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Network recovery",
+    "description": "Keeps a model request waiting through a network outage, retries the same step once the network returns, and shows a status line above the composer while the wait lasts."
+  }
+}
