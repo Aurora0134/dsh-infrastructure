@@ -1,52 +1,52 @@
 # dsh-network-recovery
 
-A model request that fails because the device lost its network is kept waiting inside the agent loop instead of ending the turn. The network coming back retries the same step at once: no new message, no new turn, no lost tool results.
+模型请求因外部网络原因失败时，插件不结束本轮对话，而是在请求恢复处等下去；网络一旦恢复，尽快重发同一次请求。不产生新消息、不新开一轮、不丢工具结果。
 
-While the wait lasts, a status line above the composer says the task will continue on its own.
+等待期间，输入框上方显示一行状态，告知任务会自行继续。
 
-## What it owns
+## 它负责哪些失败
 
-Two shapes of failure:
+两类：
 
-- **No answer** — the request never reached the provider, or it timed out.
-- **Gateway** — a proxy or aggregator in front of the provider answered 502, 503 or 504, which means no working upstream saw the request. This is the shape most shared provider setups report an upstream outage as.
+- **没有应答**：请求根本没到达服务端，或者超时。
+- **网关失败**：位于服务端之前的代理或聚合服务返回 502、503、504，意味着没有任何可用的上游收到这次请求。多家服务共用一套网关时，上游中断通常就是这个形态。
 
-Every other failure — authentication, quota, rate limit, content policy, plain 4xx and 5xx — is handed back to the retry policy untouched.
+其余失败——认证、额度、限流、内容策略、普通 4xx 与 5xx——一律交回重试策略处理。
 
-Before waiting, the plugin checks whether the provider answers at all. If it does, the failure is the endpoint's, not the network's, and the retry policy keeps it. The check goes through the same `fetch` the model requests use, so it takes their route: system proxy, VPN, and all.
+配置了探测地址时，插件在等待前先确认服务端是否还能应答：能应答说明失败来自服务端而非网络，仍交回重试策略。这项检查走与模型请求相同的 `fetch`，因此同走系统代理、VPN 等路径；未配置时跳过这项检查，直接进入等待。
 
-## How long it waits
+## 等多久
 
-| Verdict | Meaning | Limit |
+| 判定 | 含义 | 上限 |
 | --- | --- | --- |
-| Offline | The device has no routable interface | 6 hours |
-| Congested | The device is online, the endpoint does not answer | 15 minutes |
+| 离线 | 设备没有可路由的网络接口 | 6 小时 |
+| 拥塞 | 设备在线，服务端不应答 | 15 分钟 |
 
-The window is measured on the wall clock, so a sleeping device does not spend it. Checking backs off from one second to thirty. Waiting costs no retry attempt and no retry budget: when the network returns, the request is retried as if it had just been sent.
+窗口按墙上时钟计算，设备休眠不消耗额度。检查间隔从 1 秒退避到 30 秒。等待不占用重试次数与重试预算：网络恢复后，这次请求按刚发出的状态重发。
 
-Without a probe URL the plugin waits by retrying: the next attempt is the only check it has, spaced by the same backoff. Each attempt is a real model request, so a long wait costs requests — configure a probe URL to make the check cheap.
+未配置探测地址时，插件以"睡一跳后重试"作为检查手段，每次重试就是一次真实请求，因此长时间等待会消耗请求量；配置探测地址可把检查变成廉价的 HEAD 请求。
 
-## What it does not do
+## 它不做什么
 
-It does not revive a turn that already ended, and it does not resume a turn across a restart — DeepSeek Harness closes a dangling turn when the process comes back, and this plugin adds no path around that.
+不复活已经结束的轮次，也不跨重启续接：DeepSeek Harness 在进程重启时会为悬空的轮次补写结束事件，本插件不绕过这一行为。
 
-## Install
+## 安装
 
 ```bash
 dsh plugin install /absolute/path/to/dsh-network-recovery
 ```
 
-## Configuration
+## 配置
 
-| Key | Default | Meaning |
+| 键 | 默认值 | 含义 |
 | --- | --- | --- |
-| `enabled` | `true` | Master switch |
-| `probeUrls` | `{}` | Provider id to probe URL; the key `default` applies to every provider |
-| `probeTimeoutMs` | `15000` | One check's timeout |
-| `maxOfflineWaitMs` | `21600000` | Longest single offline wait |
-| `maxCongestedWaitMs` | `900000` | Longest wait while only the route is congested |
-| `pollBaseMs` | `1000` | First backoff step between checks |
-| `pollMaxMs` | `30000` | Backoff ceiling |
+| `enabled` | `true` | 总开关 |
+| `probeUrls` | `{}` | 供应商 id 到探测地址的映射；键 `default` 对所有供应商生效 |
+| `probeTimeoutMs` | `15000` | 单次探测超时 |
+| `maxOfflineWaitMs` | `21600000` | 单次离线等待上限 |
+| `maxCongestedWaitMs` | `900000` | 仅线路拥塞时的等待上限 |
+| `pollBaseMs` | `1000` | 检查间隔的首个退避步长 |
+| `pollMaxMs` | `30000` | 退避上限 |
 
 ```yaml
 - id: network-recovery
@@ -56,6 +56,6 @@ dsh plugin install /absolute/path/to/dsh-network-recovery
       default: https://api.deepseek.com
 ```
 
-## License
+## 许可
 
 MIT
