@@ -56,38 +56,42 @@ window.__ModuleLoader__.load({
       'detail.label': '失败详情',
     }
 
-    /** Geometry and type follow the host status strip above the input card. */
+    /**
+     * A status strip above the composer: one hairline, one line of secondary
+     * text. Geometry follows the composer card (side clearance and max width),
+     * type follows the input bar's own notice line, so the strip belongs to
+     * the stack instead of floating over it.
+     */
     const STYLES = [
       '.dsh-network-recovery-notice {',
       '  box-sizing: border-box;',
+      '  flex: none;',
       '  width: calc(100% - var(--dsh-composer-side-clearance) - var(--dsh-composer-side-clearance));',
+      '  max-width: var(--dsh-composer-card-max-width);',
       '  margin: 0 auto;',
+      '  padding-top: 8px;',
+      '  border-top: 1px solid var(--dsw-alias-border-l1);',
       '}',
       '.dsh-network-recovery-notice__row {',
-      '  box-sizing: border-box;',
       '  display: flex;',
       '  align-items: center;',
       '  gap: 6px;',
-      '  width: 100%;',
-      '  max-width: var(--dsh-composer-card-max-width);',
-      '  margin: 0 auto;',
-      '  padding: 0 8px;',
+      '  min-height: 20px;',
       '  color: var(--dsw-alias-label-secondary);',
       '  font-size: 12px;',
       '  line-height: 18px;',
       '}',
       '.dsh-network-recovery-notice__text {',
-      '  flex: 1;',
+      '  flex: 1 1 auto;',
       '  min-width: 0;',
       '  overflow: hidden;',
       '  text-overflow: ellipsis;',
       '  white-space: nowrap;',
       '}',
       '.dsh-network-recovery-notice__detail {',
-      '  display: inline-flex;',
+      '  display: grid;',
       '  flex: none;',
-      '  align-items: center;',
-      '  justify-content: center;',
+      '  place-items: center;',
       '  width: 16px;',
       '  height: 16px;',
       '  color: var(--dsw-alias-label-tertiary);',
