@@ -21,10 +21,10 @@
  * Projection contract, owned by the Host half:
  *   key    'network-recovery'
  *   value  null | {
- *     status: 'waiting' | 'probing', // 'probing' while a connectivity check runs
- *     probeAt?: number,              // epoch ms of the next check; the line
- *                                    // switches to the reconnecting copy at it
- *     reason?: string,               // raw failure text, shown in the tooltip
+ *     status: 'waiting', // the only state the Host publishes today
+ *     probeAt?: number,  // epoch ms of the next check, published for diagnosis;
+ *                        // the line itself does not react to it
+ *     reason?: string,   // raw failure text, shown in the tooltip
  *   }
  *
  * The dictionaries below are the single copy of the visible text: the bundle's
@@ -35,7 +35,7 @@ window.__ModuleLoader__.load({
   id: '@aurora0/dsh-infrastructure-optimization',
   chunk: 'client.network-recovery.js',
   factory(require) {
-    const { createElement: h, Fragment, useEffect, useState } = require('react')
+    const { createElement: h, Fragment } = require('react')
 
     /** Full-width entries above the composer card. */
     const SLOT = 'conversation.input.dock'
@@ -50,12 +50,10 @@ window.__ModuleLoader__.load({
 
     const EN = {
       'status.waiting': 'Network connection interrupted or slow. The task resumes automatically once it recovers',
-      'status.reconnecting': 'Network connection interrupted or slow. Trying to reconnect',
       'detail.label': 'Failure details',
     }
     const ZH = {
       'status.waiting': '网络连接中断或缓慢，恢复后自动继续',
-      'status.reconnecting': '网络连接中断或缓慢，正在尝试重新连接',
       'detail.label': '失败详情',
     }
 
@@ -120,14 +118,11 @@ window.__ModuleLoader__.load({
     function readWaiting(value) {
       if (value === null || typeof value !== 'object') return undefined
       const { status } = value
-      if (status !== 'waiting' && status !== 'probing') return undefined
-      const probeAt = typeof value.probeAt === 'number' && Number.isFinite(value.probeAt)
-        ? value.probeAt
-        : undefined
+      if (status !== 'waiting') return undefined
       const reason = typeof value.reason === 'string' && value.reason.trim() !== ''
         ? value.reason
         : undefined
-      return { status, probeAt, reason }
+      return { status, reason }
     }
 
     /** Reader used when the slot kit carries no projection seat. */
@@ -137,36 +132,21 @@ window.__ModuleLoader__.load({
 
     /**
      * The status line. Renders nothing unless the Host reports a wait.
+     *
+     * One sentence for the whole wait: what the request is short of, and that
+     * the task carries on by itself. Retry timing stays invisible, because the
+     * line answers "do I have to do anything", not "what is the retry doing".
      * @param props - slot kit props: the projection seat and the entry's translate seat.
      */
     function Notice({ useProjection, t }) {
       // The kit is fixed for the lifetime of an entry, so the reader identity is stable.
       const readProjection = typeof useProjection === 'function' ? useProjection : useNoProjection
       const waiting = readWaiting(readProjection(PROJECTION_KEY))
-      const probeAt = waiting === undefined ? undefined : waiting.probeAt
-      const [probeDue, setProbeDue] = useState(false)
-
-      // One deadline, no countdown: the line switches when the next check starts.
-      useEffect(() => {
-        if (probeAt === undefined) {
-          setProbeDue(false)
-          return undefined
-        }
-        const remaining = probeAt - Date.now()
-        if (remaining <= 0) {
-          setProbeDue(true)
-          return undefined
-        }
-        setProbeDue(false)
-        const timer = setTimeout(() => { setProbeDue(true) }, remaining)
-        return () => { clearTimeout(timer) }
-      }, [probeAt])
 
       if (waiting === undefined) return null
 
       const translate = typeof t === 'function' ? t : key => EN[key] ?? key
-      const reconnecting = waiting.status === 'probing' || probeDue
-      const text = translate(reconnecting ? 'status.reconnecting' : 'status.waiting')
+      const text = translate('status.waiting')
       const detail = waiting.reason
 
       return h(Fragment, null,
