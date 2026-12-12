@@ -5,6 +5,7 @@ import * as subagent from './modules/subagent-model-switch/index.js'
 import * as compaction from './modules/idle-model-switch/index.js'
 import * as rollback from './modules/session-rollback/index.js'
 import * as allowlist from './modules/subagent-allowlist-live/index.js'
+import * as recovery from './modules/network-recovery/index.js'
 
 const Schema = loadInstalled('@deepseek-ai/schemastery')
 const enabledByDefault = () => Schema.boolean().default(true).volatile()
@@ -18,6 +19,7 @@ export const Config = Schema.object({
   teamMemberRemoval: enabledByDefault(),
   sessionRollback: enabledByDefault(),
   subagentAllowlistLive: enabledByDefault(),
+  networkRecovery: enabledByDefault(),
 })
 
 /** Keep a feature fiber for as long as its own field is enabled. */
@@ -96,5 +98,6 @@ export function apply(ctx, config) {
   mountWhileEnabled(ctx, compaction, options('idleCompactionModel'))
   mountWhileEnabled(ctx, rollback, options('sessionRollback'))
   mountWhileEnabled(ctx, allowlist, options('subagentAllowlistLive'))
+  mountWhileEnabled(ctx, recovery, options('networkRecovery'))
   ctx.provide('dshInfrastructureShellOptions', options('directCommands'))
 }

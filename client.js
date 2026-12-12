@@ -8,7 +8,7 @@ window.__ModuleLoader__.load({
     const fields = [
       'creatorOverlay', 'subagentModelSwitching', 'directCommands',
       'idleCompactionModel', 'teamMemberRemoval', 'sessionRollback',
-      'subagentAllowlistLive',
+      'subagentAllowlistLive', 'networkRecovery',
     ]
     const dictionaries = {
       en: {
@@ -26,6 +26,8 @@ window.__ModuleLoader__.load({
         'sessionRollback.description': 'Rolls back to a user message, removes later conversation, and restores supported file changes.',
         subagentAllowlistLive: 'Live subagent model choice',
         'subagentAllowlistLive.description': 'Applies saved subagent model choices to open conversations immediately.',
+        networkRecovery: 'Network recovery',
+        'networkRecovery.description': 'Keeps a model request waiting when the network or a gateway stops it being answered, and retries the same step once the connection returns.',
       },
       zh: {
         creatorOverlay: '创造模式叠加',
@@ -42,6 +44,8 @@ window.__ModuleLoader__.load({
         'sessionRollback.description': '回退到指定用户消息，移除之后的对话并还原可恢复的文件改动。',
         subagentAllowlistLive: '子代理可选模型',
         'subagentAllowlistLive.description': '保存模型选择设置后，已打开会话中的子代理可选模型随即更新。',
+        networkRecovery: '网络恢复',
+        'networkRecovery.description': '模型请求因断网或网关失败未得到应答时保持等待，网络恢复后重发同一步。',
       },
     }
 
@@ -227,6 +231,7 @@ window.__ModuleLoader__.load({
         followModule(ctx, form, 'creatorOverlay', () => require.async('./client.creator-overlay.js'))
         followModule(ctx, form, 'subagentModelSwitching', () => require.async('./client.subagent-model-switch.js'))
         followModule(ctx, form, 'sessionRollback', () => require.async('./client.session-rollback.js'))
+        followModule(ctx, form, 'networkRecovery', () => require.async('./client.network-recovery.js'))
       },
     }
   },
